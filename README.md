@@ -6,7 +6,7 @@ bids against today's tariff. Dispatch clears on a single-node RTS-GMLC week,
 the bill settles, and then the imbalance realizes: units trip, net load moves
 within the hour, and reserve covers it or load is shed.
 
-The model is specified in the Workshop I report (`wargame_workshopI.tex` in the
+The model is specified in the Workshop II report (`wargame_workshopII.tex` in the
 Overleaf project, §3), and this package transcribes it. Symbols keep their
 letters and words keep their words. `CLAUDE.md` holds the notation table, the
 design decisions and the to-do list. `docs/assumptions.md` lists each modeling
@@ -27,14 +27,13 @@ weeks = fl.windows()                                         # the year in weeks
 scenario = weeks[29]                                         # the week with the year's tightest hour
 market = fl.Market(fl.named_ordcs(scenario)["ercot"])        # the reserve construct: "ercot", "pjm" or "n-1"
 market = replace(market, C_inv_year=fl.C_inv(market, weeks)) # the fleet's cost less its rent over the year, cached
-tau = fl.named_tariffs(scenario)["tau_0"]                    # today's tariff, the same under every construct
 theta = fl.named_types(scenario.T, "training")["mover"]      # a firm data center running training
 
 offer = fl.c_sigma(theta, scenario.delta)
 b0 = market.clear(scenario, scenario.delta, np.zeros(scenario.T), offer)        # B0
-d, sigma = fl.best_response(theta, tau, scenario, fl.Belief(b0, False), b0)  # R, exogenous price-taker
+d, sigma = fl.best_response(theta, scenario, fl.Belief(b0, False), b0)       # R, exogenous price-taker, under today's tariff
 dispatch = market.clear(scenario, d, sigma, offer)
-bill = fl.settle(tau, scenario, dispatch, b0)
+charges = fl.settle(scenario, dispatch, b0)                                  # the bill by layer
 mwh = fl.shed(scenario, dispatch, theta, np.random.default_rng(0), 200)      # (draws, T) load shed after dispatch
 ```
 
@@ -45,6 +44,7 @@ uv sync
 uv run pytest -q
 uv run python notebooks/walkthrough.py     # one window end to end, with the benchmarks and the metrics
 uv run python notebooks/results.py      # the results tables; settings at the top, rows cached in notebooks/tables
+uv run python notebooks/learning.py     # the learning run: an operator that learns the load's variability
 ```
 
 The first run fetches the data; the walkthrough takes about a minute, the

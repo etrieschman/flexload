@@ -26,25 +26,14 @@ import rts_gmlc as rts
 from scipy.stats import norm
 
 HOURS_PER_YEAR = 8760
-VOLL = 5000.0  # c^VOLL, the value of lost load, $/MWh: c^shed, and c^pen where a construct prices at it
-# The two markets' reserve rules at one scale (2026-11-11). Both hold their top
-# price up to the same multiple of the largest unit, so they differ in price
-# and in the curve above that level, not in the level. PJM's reserves memo gives 1.95
-# (synchronized reserve at 1.3 times the largest online contingency, primary
-# reserve at 1.5 times that); ERCOT's 3,000 MW minimum contingency level is
-# about 2.2 times its largest unit, 1,375 MW.
-CONTINGENCY_MULTIPLE = 2.0
-# PJM prices its requirement at $850/MWh and 190 MW more at $300/MWh, here
-# 190 MW over that memo's 1,600 MW contingency. ERCOT shifts the error's mean up
-# by half its standard deviation.
-PJM_PENALTY, PJM_SECOND_STEP, PJM_EXTENDED = 850.0, 300.0, 190.0 / 1600.0
-ERCOT_SHIFT = 0.5
+VOLL = 5000.0  # c^VOLL, the value of lost load, $/MWh
+CONTINGENCY_MULTIPLE = 2.0  # ERCOT and PJM hold their top price up to this multiple of the largest thermal unit
+PJM_PENALTY, PJM_SECOND_STEP = 850.0, 300.0  # PJM's two prices, $/MWh
+PJM_EXTENDED = 190.0 / 1600.0  # PJM's second step as a share of the largest unit: 190 MW on a 1,600 MW contingency
+ERCOT_SHIFT = 0.5  # ERCOT shifts the error's mean up by this many standard deviations
 
-# Placeholder annualized capital cost by RTS-GMLC category, $/kW-year (RTS-GMLC
-# does not give one). Round numbers; the fleet's total and the reserve margin
-# at which ERCOT's rent pays it are stated once, in
-# notebooks/tune_reserve_margin.py. Replace with a cited table before a result
-# depends on the investment layer.
+# Annualized capital cost by RTS-GMLC category, $/kW-year. Round placeholders:
+# RTS-GMLC gives none.
 INVESTMENT_COST_PER_KW_YEAR = {
     "Nuclear": 400.0,
     "Coal": 250.0,
@@ -78,7 +67,7 @@ class Scenario:
     nameplate: np.ndarray  # (J,) installed capacity, MW
     unit: np.ndarray  # (J,) int, physical unit of each column
     names: tuple[str, ...]
-    renewable: np.ndarray  # (J,) bool: wind, solar and hydro columns. They offer no reserve and are not a contingency: their output is a forecast quantity, and its error is in ε
+    renewable: np.ndarray  # (J,) bool: wind, solar and hydro columns, which offer no reserve and are not a contingency
     error_fit: Normal  # (m, v) of the normal fit to the year's net-load error, MW
     trip: np.ndarray  # (J,) hourly probability that the column's unit trips, 1/MTTF; zero for renewables
     error: np.ndarray  # (T, 12) the window's net-load error: each five-minute value less the hour's mean, MW
@@ -103,11 +92,6 @@ class Scenario:
         ids = np.unique(self.unit)
         return (ids[:, None] == self.unit[None, :]).astype(float)
 
-def _year(df: pl.DataFrame) -> pl.DataFrame:
-    """The data's year without February 29: 8,760 hours, so a year is a year."""
-    return df.filter(~((pl.col("month") == 2) & (pl.col("day") == 29)))
-
-
 def scenario(
     start: int = 29 * 168,
     T: int = 168,
@@ -115,18 +99,13 @@ def scenario(
     reserve_margin: float | None = None,
     reserve_offer: float = 0.1,
 ) -> Scenario:
-    """Hours ``[start, start + T)`` of RTS-GMLC's real-time series at one node,
-    each hour at the mean of its twelve five-minute values, February 29
-    dropped. Dispatch stands for the real-time market, so it clears on what the
-    hour was; what moves within the hour is the imbalance (``error``).
-    ``alpha`` sets the load's size: δ is that share of system load, hour by
-    hour, carved out of the RTS total so δ + d° is the data. ``reserve_margin``
-    scales both loads so the tightest hour has that margin (``tighten``);
-    ``windows`` sets it for the year, and this one window alone only when it
-    is given here. Dispatch does not model outages: every unit is available
-    in every hour, so the margin is capacity that is spare at the tightest hour. ``reserve_offer`` sets the
-    reserve offer cʳⱼ = reserve_offer × cᵍⱼ on thermal blocks, since RTS-GMLC
-    does not give reserve offers; wind, solar and hydro do not offer reserve."""
+    """Hours ``[start, start + T)`` of RTS-GMLC's real-time series at one node.
+    Each hour is the mean of its twelve five-minute values, and the movement
+    around that mean is ``error``. δ is the share ``alpha`` of system load in
+    every hour and d° is the rest. ``reserve_margin`` scales both loads so this
+    window's tightest hour has that margin (``tighten``); None leaves the data
+    as it is. Thermal blocks offer reserve at cʳⱼ = ``reserve_offer`` × cᵍⱼ;
+    wind, solar and hydro offer none."""
     lo, hi = start, start + T
     if hi > HOURS_PER_YEAR:
         raise ValueError(f"hours {lo}:{hi} are not in the year")
@@ -138,38 +117,45 @@ def scenario(
     for kind in RENEWABLE:
         names, mw = _real_time(kind)
         renewable |= {uid: mw[lo:hi, :, i].mean(axis=1) for i, uid in enumerate(names)}
-    cols = []  # (cost_gen, cost_res, cost_inv, capacity (T,), nameplate, unit, name, trip, renewable)
+    cols = []  # one dict per generator column, keyed by Scenario's fields
     for k, gen in enumerate(rts.gen().iter_rows(named=True)):
         uid, cat = gen["gen_uid"], gen["category"]
         if cat in EXCLUDED:
             continue
-        inv = INVESTMENT_COST_PER_KW_YEAR[cat] * 1000.0
-        if uid in renewable:
-            avail = renewable[uid]
+        unit = dict(name=uid, unit=k, cost_inv=INVESTMENT_COST_PER_KW_YEAR[cat] * 1000.0)
+        if uid in renewable:  # one column: its available output, no reserve offer, no trip
             cols.append(
-                (float(gen["vom"] or 0.0), 0.0, inv, avail, float(gen["pmax_mw"]), k, uid, 0.0, True)  # no offer: nothing idle to hold
-            )
-        else:
-            trip = 1.0 / float(gen["mttf_hr"])  # a failure every MTTF hours of running
-            for mw, cost in (
-                blocks.filter(pl.col("gen_uid") == uid).select("mw", "cost").iter_rows()
-            ):
-                cols.append(
-                    (float(cost), reserve_offer * float(cost), inv, mw * np.ones(T), float(mw), k, uid, trip, False)
+                unit
+                | dict(
+                    cost_gen=float(gen["vom"] or 0.0),
+                    cost_res=0.0,
+                    capacity=renewable[uid],
+                    nameplate=float(gen["pmax_mw"]),
+                    trip=0.0,
+                    renewable=True,
                 )
+            )
+            continue
+        trip = 1.0 / float(gen["mttf_hr"])  # a failure every MTTF hours of running
+        for mw, cost in blocks.filter(pl.col("gen_uid") == uid).select("mw", "cost").iter_rows():  # one column per offer block
+            cols.append(
+                unit
+                | dict(
+                    cost_gen=float(cost),
+                    cost_res=reserve_offer * float(cost),
+                    capacity=mw * np.ones(T),
+                    nameplate=float(mw),
+                    trip=trip,
+                    renewable=False,
+                )
+            )
+    arrays = ("cost_gen", "cost_res", "cost_inv", "capacity", "nameplate", "unit", "renewable", "trip")
     s = Scenario(
         delta=delta,
         d_other=total - delta,
-        cost_gen=np.array([c[0] for c in cols]),
-        cost_res=np.array([c[1] for c in cols]),
-        cost_inv=np.array([c[2] for c in cols]),
-        capacity=np.array([c[3] for c in cols]),
-        nameplate=np.array([c[4] for c in cols]),
-        unit=np.array([c[5] for c in cols]),
-        names=tuple(c[6] for c in cols),
-        renewable=np.array([c[8] for c in cols], dtype=bool),
-        error_fit=fit(_net_load_error()),
-        trip=np.array([c[7] for c in cols]),
+        names=tuple(c["name"] for c in cols),
+        **{k: np.array([c[k] for c in cols]) for k in arrays},
+        error_fit=Normal(float(_net_load_error().mean()), float(_net_load_error().std())),
         error=_net_load_error()[lo:hi],
         start=start,
     )
@@ -178,10 +164,10 @@ def scenario(
 
 @lru_cache(maxsize=None)
 def _real_time(kind: str) -> tuple[tuple[str, ...], np.ndarray]:
-    """The year's real-time series of ``kind`` (load, wind, pv, rtpv, hydro):
-    its column names and an (8760, 12, C) array, MW in each five-minute
-    interval of each hour."""
-    series = _year(rts.timeseries(kind, "real_time"))
+    """The year's real-time series of ``kind`` (load, wind, pv, rtpv, hydro),
+    February 29 dropped: its column names and an (8760, 12, C) array, MW in
+    each five-minute interval of each hour."""
+    series = rts.timeseries(kind, "real_time").filter(~((pl.col("month") == 2) & (pl.col("day") == 29)))
     names = tuple(c for c in series.columns if c not in rts.TIME_COLS)
     return names, series.select(names).to_numpy().astype(float).reshape(-1, 12, len(names))
 
@@ -189,9 +175,8 @@ def _real_time(kind: str) -> tuple[tuple[str, ...], np.ndarray]:
 @lru_cache(maxsize=None)
 def _net_load_error() -> np.ndarray:
     """(8760, 12) net-load error over the year, MW: net load in each
-    five-minute interval less its mean over the hour. Dispatch clears on the
-    hour's mean, so this is what it does not see. Net load is load less wind
-    and solar."""
+    five-minute interval less its hour's mean. Net load is load less wind and
+    solar."""
     net = sum(sign * _real_time(kind)[1].sum(axis=2) for kind, sign in (("load", 1.0), ("wind", -1.0), ("pv", -1.0), ("rtpv", -1.0)))
     return net - net.mean(axis=1, keepdims=True)
 
@@ -202,12 +187,9 @@ def windows(
     reserve_margin: float | None = 0.06,
     reserve_offer: float = 0.1,
 ) -> list[Scenario]:
-    """The year cut into operating windows of T hours, under one tightness
-    scale: the annual tightest hour has the margin and the other windows keep
-    their seasonal slack. The default margin is where ERCOT's rent pays the
-    fleet's investment cost (notebooks/tune_reserve_margin.py). Week 29 holds
-    the year's tightest hour. The last 24 hours of the year fall outside the
-    52 windows."""
+    """The year cut into operating windows of T hours, with load scaled by one
+    factor so the year's tightest hour has ``reserve_margin`` (``tighten``).
+    The hours left after the last whole window are dropped."""
     hours = HOURS_PER_YEAR
     return tighten(
         [
@@ -219,10 +201,9 @@ def windows(
 
 
 def tighten(scenarios: list[Scenario], reserve_margin: float | None) -> list[Scenario]:
-    """Scale δ and d° in every scenario by one factor so that the tightest hour
-    across them has ``margin == reserve_margin``, and the forecast error ε with
-    them, since it is an error on load. Scaling load, not capacity, keeps unit
-    sizes and the merit order intact; α is unchanged."""
+    """Scale δ, d° and the net-load error in every scenario by one factor so
+    that the tightest hour across them has ``margin == reserve_margin``.
+    Capacity is not scaled. None returns the scenarios as given."""
     if reserve_margin is None:
         return scenarios
     s = (min(margin(sc) for sc in scenarios) + 1.0) / (1.0 + reserve_margin)
@@ -248,17 +229,11 @@ def margin(scenario: Scenario) -> float:
 # ----------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Normal:
-    """An error model: error ~ N(m, v²), in MW."""
+    """An error model: error ~ N(m, v²), in MW. ``m`` and ``v`` are two
+    numbers, or two (T,) vectors for an error that differs by hour."""
 
-    m: float
-    v: float
-
-
-def fit(error: np.ndarray) -> Normal:
-    """The normal fit to a sample of errors, as ERCOT fits its curve: their
-    mean and standard deviation. An operator that learns calls this on the
-    imbalance it has seen."""
-    return Normal(float(np.mean(error)), float(np.std(error)))
+    m: float | np.ndarray
+    v: float | np.ndarray
 
 
 @dataclass(frozen=True)
@@ -280,8 +255,8 @@ class Expectation:
 
 @dataclass(frozen=True)
 class Maximum:
-    """A statistic: the maximum. Reserve must cover the largest error; a
-    requirement, priced at c^shed because shedding load is what relieves it."""
+    """A statistic: the maximum. Reserve must cover the largest error: a
+    requirement, priced at c^shed."""
 
 
 @dataclass(frozen=True)
@@ -290,9 +265,7 @@ class ORDC:
     ε_t = contingency_t + error, and the statistic that prices it.
     The contingency is the larger of the level R̲ (``min_contingency``) and the
     largest online unit's output and reserve, each unit weighted by
-    ``multiple``: 0 leaves a unit out, 1 covers it, 1.5 covers it one and a
-    half times. ERCOT sets the level; a requirement on the largest unit sets
-    the vector."""
+    ``multiple``: 0 leaves a unit out, 1 covers it, 2 covers it twice."""
 
     min_contingency: float  # R̲, MW
     multiple: np.ndarray  # (U,) the multiple of each unit's output and reserve the requirement covers
@@ -305,17 +278,15 @@ def steps(ordc: ORDC, c_shed: float, n: int = 50) -> tuple[np.ndarray, np.ndarra
     """The curve π as steps. ``edges`` e_1 < … < e_S are MW of reserve above
     the contingency and ``prices`` are π_1, …, π_S: π_s prices reserve between
     e_{s−1} and e_s, the first step starts at zero reserve, and reserve above
-    e_S is priced at zero. So the first step's width is contingency_t + e_1 and
-    the others' are w_s = e_s − e_{s−1}.
-    Reserve below the contingency is priced at the top price, as ERCOT sets its
-    probability to one below the minimum contingency level and PJM prices its
-    requirement at the penalty factor: e_1 = 0. Above it each step is priced at
-    the curve's height at its left edge. A normal error is cut into ``n`` steps
-    evenly spaced in price, so its tail below 1/n of c^pen is priced at zero."""
+    e_S is priced at zero. So the first step's width is contingency_t + e_1,
+    at the top price, and the others' are w_s = e_s − e_{s−1}, each priced at
+    the curve's height at its left edge. A normal error is cut into ``n``
+    steps evenly spaced in price, so its tail below 1/n of c^pen is priced at
+    zero. ``edges`` is (S,), or (S, T) for an error that differs by hour."""
     error, statistic = ordc.error, ordc.statistic
     if isinstance(error, Normal):
         exceed = np.arange(n - 1, 0, -1) / n  # Pr[error > e_s]
-        edges = error.m + error.v * norm.ppf(1.0 - exceed)
+        edges = error.m + np.multiply.outer(norm.ppf(1.0 - exceed), error.v)
     else:
         order = np.argsort(error.mw)
         edges = np.asarray(error.mw, float)[order]
@@ -326,23 +297,20 @@ def steps(ordc: ORDC, c_shed: float, n: int = 50) -> tuple[np.ndarray, np.ndarra
             raise ValueError("the maximum of a normal error is unbounded")
         return edges[-1:], np.array([c_shed])
     prices = statistic.c_pen * np.concatenate([[1.0], exceed[:-1]])
-    keep = np.concatenate([[True], np.diff(edges) > 0.0])  # steps of zero width say nothing
+    wide = (np.diff(edges, axis=0) > 0.0).reshape(len(edges) - 1, -1).any(axis=1)  # a step of zero width in every hour says nothing
+    keep = np.concatenate([[True], wide])
     return edges[keep], prices[keep]
 
 
 def named_ordcs(scenario: Scenario) -> dict[str, ORDC]:
-    """The constructs, on the scenario's fleet and forecast error. A
-    contingency is a thermal unit: a wind farm's output is a forecast quantity,
-    and its error is in ε.
+    """The constructs, on the scenario's fleet and net-load error. A
+    contingency is a thermal unit.
     ``ercot``: R̲ at twice the largest thermal unit's nameplate; the normal
     fit to the error with its mean shifted up by half its standard deviation;
-    the expectation at VOLL less the highest fuel cost. ERCOT prices at VOLL
-    less the energy price, so it runs short of reserve before it sheds load;
-    the highest fuel cost stands for the energy price at scarcity.
-    ``pjm``: twice the largest online thermal unit (primary reserve, its
-    10-minute requirement), then PJM's second step read as an error (zero, or
-    the extended requirement with probability 300/850), the expectation at the
-    $850 penalty factor.
+    the expectation at VOLL less the highest fuel cost.
+    ``pjm``: twice the largest online thermal unit; PJM's second step as an
+    error (zero, or the extended requirement with probability 300/850); the
+    expectation at the $850 penalty.
     ``n-1``: the largest online thermal unit, no error, the maximum: a hard
     requirement."""
     thermal = (scenario.units @ ~scenario.renewable > 0).astype(float)
@@ -391,26 +359,12 @@ def reserve(r, sigma, d, d_firm):
 
 
 def rent(scenario: Scenario, dispatch: Dispatch) -> float:
-    """The fleet's rent over the window: its profit, revenue above fuel and
-    reserve offers, Σ_jt (λ_t − cᵍ_j) g_jt + (μ_t − cʳ_j) r_jt. Equal to Σ ν ḡ
-    under ERCOT; where the contingency is the largest online unit, that unit's
-    margin also carries the contingency's dual. What Cⁱⁿᵛ nets out of
-    investment cost over the year. In $."""
+    """The fleet's rent over the window, in $: its revenue above fuel and
+    reserve offers, Σ_jt (λ_t − cᵍ_j) g_jt + (μ_t − cʳ_j) r_jt."""
     return float(
         np.sum((dispatch.lam - scenario.cost_gen[:, None]) * dispatch.g)
         + np.sum((dispatch.mu - scenario.cost_res[:, None]) * dispatch.r)
     )
-
-
-def marginal_cost(dispatch: Dispatch) -> dict[str, np.ndarray]:
-    """∂C_sys/∂d_t split the way the bill is: energy λ, reserve −μ on
-    curtailable headroom and zero otherwise, investment 0. For alignment."""
-    headroom = dispatch.d_firm < dispatch.d_bid - 1e-9
-    return {
-        "energy": dispatch.lam,
-        "reserve": -(headroom * dispatch.mu),
-        "investment": np.zeros(dispatch.lam.shape),
-    }
 
 
 def solve(problem: cp.Problem, solver: str, options: dict, what: str) -> None:
@@ -432,28 +386,25 @@ class Market:
     solver: str = "GUROBI"
     solver_options: dict = field(default_factory=dict)
 
-    # --- the objective and constraints, written once; used by clear, planner, S --
+    # --- the objective and constraints, written once; used by clear, planner, S_hat --
     def C_ordc(self, scenario: Scenario, g, r, z):
         """C^ORDC_t = Σ_s π_s (w_st − z_st), the expected cost of the imbalance
         that reserve does not cover; z_st is how much of step s reserve fills.
         The first step's width is the contingency plus e_1. Where the
         contingency is the largest online unit that width moves with dispatch,
-        so the first step's unfilled part is written max(0, w − z): one row
-        per unit, as a requirement on the largest unit is."""
+        so the step's unfilled part is max(0, w − z), one row per unit."""
         edges, prices = steps(self.ordc, self.c_shed)
         M = (scenario.units * self.ordc.multiple[:, None])[self.ordc.multiple > 0]
         contingency = self.ordc.min_contingency
         if M.shape[0] > 0:
             contingency = cp.maximum(contingency, cp.max(M @ (g + r), axis=0))
         cost = prices[0] * cp.pos(contingency + edges[0] - z[0])
-        if edges.size > 1:
-            cost = cost + prices[1:] @ (np.diff(edges)[:, None] - z[1:])
+        if len(edges) > 1:
+            cost = cost + prices[1:] @ (np.diff(edges, axis=0).reshape(len(edges) - 1, -1) - z[1:])
         return cost
 
     def C_sys(self, scenario: Scenario, g, r, sigma, c_sigma, s, C_ordc):
-        """System cost: Σ_t [Σ_j (cᵍ g + cʳ r) + c^σ σ + c^shed s + C^ORDC_t].
-        The dispatch objective is this plus the load's own curtailment at
-        c^shed, which stands in for its value."""
+        """System cost: Σ_t [Σ_j (cᵍ g + cʳ r) + c^σ σ + c^shed s + C^ORDC_t]."""
         cost = cp.sum(cp.multiply(scenario.cost_gen[:, None], g)) + cp.sum(
             cp.multiply(scenario.cost_res[:, None], r)
         )
@@ -475,8 +426,8 @@ class Market:
             cons["renewable_reserve"] = r[np.flatnonzero(scenario.renewable), :] == 0
         cons["reserve"] = cp.sum(z, axis=0) == reserve(r, sigma, d, d_firm)  # dual: the height of the step in use, μ_t
         edges = steps(self.ordc, self.c_shed)[0]
-        if edges.size > 1:  # the first step's width is in C_ordc
-            cons["steps"] = z[1:] <= np.diff(edges)[:, None]
+        if len(edges) > 1:  # the first step's width is in C_ordc
+            cons["steps"] = z[1:] <= np.diff(edges, axis=0).reshape(len(edges) - 1, -1)
         cons["offer"] = sigma <= sigma_bid
         return cons
 
@@ -490,14 +441,11 @@ class Market:
         d_firm: np.ndarray | None = None,
     ) -> Dispatch:
         """𝓜_ω(d, σ): dispatch against the load's bid (d_bid, sigma_bid) at offer
-        price c^σ and its declared firm level, and read what cleared. ``d_firm``
-        is the type's level for a curtailable load, ``None`` otherwise. The
-        operator serves any d between dᶠⁱʳᵐ and the bid, and a cut costs
-        c^shed, as shedding other load does. In a shortage the two tie: the
-        cut load's headroom is reserve, priced at the top of the curve, so
-        curtailing it frees a MW for others and loses a MW of reserve. The LP
-        then sheds other load first. Pricing the cut below c^shed does not
-        break the tie (CLAUDE.md, to do 1)."""
+        price c^σ, minimizing C_sys plus the load's own curtailment at c^shed.
+        ``d_firm`` is a curtailable load's firm level, ``None`` otherwise: the
+        operator serves any d between dᶠⁱʳᵐ and the bid. A cut frees a MW for
+        other load and loses a MW of headroom, which is reserve, so in a
+        shortage the LP sheds other load first."""
         if self.C_inv_year is None:
             raise ValueError("clear needs Market.C_inv_year; see C_inv(market, windows(...))")
         T, J = scenario.T, scenario.J
@@ -520,21 +468,20 @@ class Market:
 
         # cvxpy reports an equality dual as −∂cost/∂rhs. Balance has load on the right, so λ = −dual.
         # The reserve row has reserve on the right and more reserve lowers cost, so μ = +dual.
-        lam = -_dual(cons["balance"])
-        mu = _dual(cons["reserve"])
-        d, sigma, r_, s_ = _value(d), _value(sigma), _value(r), _value(s)
+        lam, mu = -cons["balance"].dual_value, cons["reserve"].dual_value
+        d, sigma, g, r, s = d.value, sigma.value, g.value, r.value, s.value
         return Dispatch(
             d=d,
             sigma=sigma,
-            g=_value(g),
-            r=r_,
-            s=s_,
+            g=g,
+            r=r,
+            s=s,
             lam=lam,
-            mu=np.asarray(mu),
-            nu=np.asarray(cons["capacity"].dual_value),
-            C_ordc=_value(C_ordc),
-            C_energy=lam * (d + scenario.d_other - s_),
-            C_res=mu * (r_.sum(axis=0) + sigma),
+            mu=mu,
+            nu=cons["capacity"].dual_value,
+            C_ordc=C_ordc.value,
+            C_energy=lam * (d + scenario.d_other - s),
+            C_res=mu * (r.sum(axis=0) + sigma),
             C_inv=float(self.C_inv_year) * T / HOURS_PER_YEAR,
             d_bid=d_bid,
             d_firm=d_firm,
@@ -543,23 +490,18 @@ class Market:
 
 
 def baseline(market: Market, windows: list[Scenario]) -> list[Dispatch]:
-    """B0 in each window: dispatch at (δ, 0), the load inflexible. The one loop
-    over the year; C_inv, the results' Table 0 and the reserve-margin sweep
-    read it."""
+    """B0 in each window: dispatch at (δ, 0). ``C_inv`` computes the
+    investment pool from these dispatches, so they carry a pool of zero."""
     m = replace(market, C_inv_year=0.0)
     return [m.clear(s, s.delta, np.zeros(s.T), np.zeros(s.T)) for s in windows]
 
 
 def C_inv(market: Market, windows: list[Scenario], cache: bool = True) -> float:
-    """The annual cost of the investment layer: max(0, Σ_j cⁱⁿᵛ_j ḡ_j − rent),
-    the fleet's investment cost on nameplate less the rent it earns on the B0
-    path (δ, 0), in $. The rent is the fleet's profit, revenue above fuel and
-    reserve offers (:func:`rent`), summed over the windows and scaled to 8760
-    hours. It is floored at zero: where prices already pay the fleet, the
-    layer bills zero and does not credit the load. ``clear`` prorates it to
-    the window by T/8760. Cached under ``~/.cache/flexload`` by this file's
-    source, the market and the windows' data; the cache keeps the signed
-    value."""
+    """The annual cost of the investment layer, in $:
+    max(0, Σ_j cⁱⁿᵛ_j ḡ_j − rent), the fleet's investment cost on nameplate
+    less its rent on the B0 path, summed over the windows and scaled to 8760
+    hours. Cached under ``~/.cache/flexload`` by this file's source, the
+    market and the windows' data; the cache keeps the signed value."""
     key = None
     if cache:
         h = hashlib.sha1(Path(__file__).read_bytes())  # a change to the code is a new key
@@ -589,12 +531,3 @@ def C_inv(market: Market, windows: list[Scenario], cache: bool = True) -> float:
         key.parent.mkdir(parents=True, exist_ok=True)
         key.write_text(json.dumps({"annual": annual, "by_window": by_window, "starts": [s.start for s in windows]}))
     return max(annual, 0.0)
-
-
-def _value(v) -> np.ndarray:
-    """A number from a cvxpy expression or a number."""
-    return np.asarray(v.value if isinstance(v, cp.Expression) else v, dtype=float)
-
-
-def _dual(constraint) -> np.ndarray:
-    return np.asarray(constraint.dual_value, dtype=float).reshape(-1)

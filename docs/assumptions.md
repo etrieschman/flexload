@@ -27,13 +27,15 @@ Values marked placeholder are not calibrated. The report's appendix table sets t
 - **The hard requirement is the largest online thermal unit, priced at the value of lost load.** At that price dispatch sheds load before it runs short of reserve, so the curve and a constraint give the same dispatch.
 - **Each curve is steps priced at their left edge, and a normal's tail below 2% of the penalty is priced at zero.** The true curve is smooth; more steps close this.
 - **No construct's model includes the data center's variability.** That is the paper's question, and the refit in the learning section is the first step toward closing it.
+- **The learner meters the data center's deviation from its bid in every interval and knows it is normal with mean zero.** An operator's telemetry mixes variability with schedule changes, and the deviation need not be normal; closing this needs telemetry.
+- **The learner adds the data center's variance to the ERCOT error at each hour's bid, and bills the fixed curve's investment pool.** A wider curve changes the fleet's rent; closing this needs the pool rerun under the learner.
 
 ## The data center
 
 - **Its preferred profile is a fixed share of system load in every hour, 10%.** A data center's profile is flatter than system load; closing this needs a load profile.
 - **Two workloads (placeholder values): training (penalty ψ 100, tolerance β 0.5, energy conserved over the week) and inference (strike χ 500, β 0.1, nothing conserved).** Closing this needs operator data on deferrable work and on the value of served requests.
-- **Value is a strike on each MWh below the preferred profile plus a quadratic penalty on deviation.** Real costs of deferral depend on job length and deadlines; `hours_at_bound` in the summary shows how much of a result does not depend on this form.
-- **Its within-hour variability is normal with standard deviation κ d_t, independent across intervals and of the system's error; κ is 0.2 for both workloads (placeholder).** GPU load swings are correlated across a site and may follow system conditions; closing this needs telemetry. With one κ the two workloads vary by the same amount.
+- **Value is a strike on each MWh below the preferred profile plus a quadratic penalty on deviation.** Real costs of deferral depend on job length and deadlines.
+- **Its within-hour variability is normal with standard deviation κ d_t, independent across intervals and of the system's error; κ is 0.25 for training and 0.15 for inference (placeholder).** GPU load swings are correlated across a site and may follow system conditions; closing this needs telemetry.
 - **The tolerance β is symmetric and the same in every hour.**
 - **It takes prices as given.** A load of 5 to 20% of the system moves prices; closing this needs the price-setter.
 - **It is firm, buys all its energy at wholesale, and sells no reserve.** Real large loads may be curtailable in an emergency, sell reserve as controllable load, buy through a retailer, or generate on site. The code has a curtailable contract and reserve-selling types; the paper does not use them.
@@ -46,6 +48,7 @@ Values marked placeholder are not calibrated. The report's appendix table sets t
 - **The net-load error is each five-minute net-load value less its hour's mean, on the year's one real-time path.** The real error also has a forecast miss, and one history has one set of bad days; closing this needs a forecast model and resampling by day.
 - **Only a shortage costs.** A surplus also has a cost, in curtailment and frequency control.
 - **A simulated year is one draw of each week, and simulated years differ only in trips and in the data center's variability.** There is one weather year, so the worst simulated year is bad luck with trips, not a bad year for weather.
+- **Worst-1 and worst-2 are one event: the largest online thermal unit trips, or the two largest, once, in the hour of the weeks run where that sheds the most load, for that hour only.** A real double trip lasts longer than an hour and the second unit need not be the second largest.
 
 ## Tariff and settlement
 

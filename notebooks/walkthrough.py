@@ -2,8 +2,8 @@
 # # flexload walkthrough
 #
 # One operating window of the game, played the way the report's prototype table
-# lays it out: fix the market, window and tariff; form the load's belief; the
-# load bids; dispatch clears; the bill settles and the metrics are read. Then
+# lays it out: fix the market and window; form the load's belief; the load
+# bids; dispatch clears; the bill settles under today's tariff. Then
 # the two benchmarks (B0, B1), the consistent price-taker, the table over the
 # load types, and one figure. The results tables are in `results.py`.
 #
@@ -32,7 +32,7 @@ pl.Config.set_fmt_str_lengths(100)
 np.set_printoptions(precision=1, suppress=True, linewidth=140)
 
 # %%
-# Settings. Every knob the walkthrough turns is here and nowhere else.
+# Settings. Every knob the walkthrough turns is here.
 print("\nSettings")
 T = 168  # hours per operating window: one week
 WEEK = 29  # the window shown: late July, the week with the year's tightest hour
@@ -46,23 +46,26 @@ print(f"RTS-GMLC data folder:\t{rts.data_root()}")
 print(f"RTS-GMLC git ref:\t{rts.REF[:8]}")
 
 # %%
-# Step 1. Build the environment and the operator's action. `windows` cuts the
-# year into T-hour windows and scales load so the year's tightest hour has the
-# reserve margin. `Market` holds the reserve construct; `C_inv` is the annual cost of the
-# investment layer from a B0 run over the year (cached). `named_tariffs` gives
-# today's tariff; `named_types` gives the load type; `c_sigma` its offer price;
-# `d_firm` its firm level (None unless curtailable).
-print("\n1. Fix the market and window; set the tariff")
+# Step 1. Build the environment. `windows` cuts the year into T-hour windows
+# and scales load so the year's tightest hour has the reserve margin. `Market`
+# holds the reserve construct; `C_inv` is the annual cost of the investment
+# layer from a B0 run over the year (cached). `named_types` gives the load
+# type; `c_sigma` its offer price; `d_firm` its firm level (None unless
+# curtailable). The tariff is today's in every run.
+print("\n1. Fix the market and window")
 t0 = time.time()
-weeks = fl.windows(T=T, alpha=ALPHA, reserve_margin=RESERVE_MARGIN, reserve_offer=RESERVE_OFFER)
+weeks = fl.windows(
+    T=T, alpha=ALPHA, reserve_margin=RESERVE_MARGIN, reserve_offer=RESERVE_OFFER
+)
 scenario = weeks[WEEK]
 market = fl.Market(fl.named_ordcs(scenario)[RESERVE])
 market = replace(market, C_inv_year=fl.C_inv(market, weeks))
-tau = fl.named_tariffs(scenario)["tau_0"]  # today's tariff, the same under every construct
 theta = fl.named_types(T, WORKLOAD)[TYPE]
 offer = fl.c_sigma(theta, scenario.delta)
 d_firm = theta.d_firm(scenario.delta)
-edges, prices = fl.steps(market.ordc, market.c_shed)  # the ORDC as steps: MW of reserve above the contingency, and the price below each edge
+edges, prices = fl.steps(
+    market.ordc, market.c_shed
+)  # the ORDC as steps: MW of reserve above the contingency, and the price below each edge
 steps = list(zip(edges.round().tolist(), prices.round().tolist()))
 print(f"setup time [s]:\t{time.time() - t0:.0f}")
 print(f"hours in the window T:\t{scenario.T}")
@@ -75,8 +78,12 @@ print(f"this window's tightest-hour margin [fraction]:\t{fl.margin(scenario):.3f
 print(f"ex-ante peak hour t* [hour of window]:\t{int(np.argmax(scenario.d_sys))}")
 print(f"annual investment-layer cost C_inv [M$]:\t{market.C_inv_year / 1e6:,.1f}")
 print(f"this window's share of C_inv [M$]:\t{market.C_inv_year * T / 8760 / 1e6:,.2f}")
-print(f"within-hour net-load error, normal fit (m, v) [MW]:\t{scenario.error_fit.m:,.0f}, {scenario.error_fit.v:,.0f}")
-print(f"ORDC first steps (edge above the contingency [MW], price below it [$/MWh]):\t{steps[:4]} ...")
+print(
+    f"within-hour net-load error, normal fit (m, v) [MW]:\t{scenario.error_fit.m:,.0f}, {scenario.error_fit.v:,.0f}"
+)
+print(
+    f"ORDC first steps (edge above the contingency [MW], price below it [$/MWh]):\n\t{steps[:4]} ..."
+)
 
 # %%
 # Step 2. The load's belief for the exogenous price-taker: clear the market at
@@ -96,9 +103,14 @@ print(f"investment layer cost over the window [M$]:\t{b0.C_inv / 1e6:,.2f}")
 # Step 3. The load bids. The exogenous price-taker solves its QP taking the B0
 # prices, layer costs and posted rates as given; the result is the bid.
 print("\n3. The load bids (exogenous price-taker)")
-d_bid, sigma_bid = fl.best_response(theta, tau, scenario, fl.Belief(b0, consistent=False), b0)
+d_bid, sigma_bid = fl.best_response(
+    theta, scenario, fl.Belief(b0, consistent=False), b0
+)
 shift = np.abs(d_bid - scenario.delta)
-print(f"energy moved away from delta over the window [MWh]:\t{shift.sum():,.0f}")
+print(
+    f"energy moved away from delta over the window [MWh]:\t{shift.sum():,.0f}",
+    f"({shift.sum() / scenario.delta.sum():,.2%})",
+)
 print(f"hours moved most [hour of window]:\t{np.argsort(-shift)[:8]}")
 
 # %%
@@ -113,29 +125,25 @@ price_error = np.abs(b0.lam - dispatch.lam).mean()
 print(f"mean |believed lambda - lambda at the bid| [$/MWh]:\t{price_error:.1f}")
 
 # %%
-# Step 5. Settle the bill at the dispatch, for the load at B0 and at R,
-# then the alignment wedge (marginal charge less marginal system cost) by layer.
-print("\n5. The bill settles; the metrics are calculated")
-bill_b0 = fl.settle(tau, scenario, b0, b0)
-bill_r = fl.settle(tau, scenario, dispatch, b0)
+# Step 5. Settle the bill at the dispatch, for the load at B0 and at R.
+print("\n5. The bill settles")
+bill_b0 = fl.settle(scenario, b0, b0)
+bill_r = fl.settle(scenario, dispatch, b0)
 bills = {"layer": list(bill_b0)}
 bills["B0 [$]"], bills["R [$]"] = list(bill_b0.values()), list(bill_r.values())
 print("bill by layer at B0 and at R:")
 print(pl.DataFrame(bills))
-align = fl.alignment(tau, scenario, dispatch, b0)
-print("mean |alignment wedge| by layer [$/MWh]:")
-print(align.group_by("layer").agg(pl.col("wedge").abs().mean().alias("mean_abs_wedge")))
 
 # %%
 # Benchmarks. B0 is the dispatch of step 2. B1 is the planner, which chooses the
 # load's bid to maximize welfare. `summary` collects one row: welfare at B0, B1
-# and R, efficiency (S_B1 - S_R), the value of flexibility (S_B1 - S_B0), the bill.
-print("\nBenchmarks: B0 is step 2; B1 is the planner")
+# and R, efficiency (S_hat_B1 - S_hat_R), the value of flexibility (S_hat_B1 - S_hat_B0), the bill.
+print("\nBenchmarks: B0, B1")
 t0 = time.time()
 d_b1, sigma_b1 = fl.planner(theta, market, scenario)
 print(f"planner time [s]:\t{time.time() - t0:.1f}")
-row = fl.summary(theta, tau, market, scenario, bid_b1=(d_b1, sigma_b1))
-for k in ("S_B0", "S_B1", "S_R", "efficiency", "value_of_flexibility", "bill_total"):
+row = fl.summary(theta, market, scenario, bid_b1=(d_b1, sigma_b1))
+for k in ("S_hat_B0", "S_hat_B1", "S_hat_R", "efficiency", "value_of_flexibility", "bill_total"):
     print(f"{k} [$]:\t{row[k]:,.0f}")
 
 # %%
@@ -144,15 +152,17 @@ for k in ("S_B0", "S_B1", "S_R", "efficiency", "value_of_flexibility", "bill_tot
 # Harmonic damping averages out the cycle a step merit order can produce.
 print("\nThe consistent price-taker: steps 2-4 iterated to a fixed point")
 t0 = time.time()
-dispatch_c, believed, history = fl.fixed_point(theta, tau, market, scenario, b0, max_iter=20, damping=None)
+dispatch_c, believed, history = fl.fixed_point(
+    theta, market, scenario, b0, max_iter=20, damping=None
+)
 print(f"rounds [count]:\t{len(history)}")
 print(f"fixed-point time [s]:\t{time.time() - t0:.0f}")
 print(f"last change in the bid [MW]:\t{history[-1]:.2f}")
-S_R = fl.welfare(theta, market, scenario, dispatch)
-S_R_c = fl.welfare(theta, market, scenario, dispatch_c)
-print(f"welfare at R, exogenous belief [$]:\t{S_R:,.0f}")
-print(f"welfare at R, consistent belief [$]:\t{S_R_c:,.0f}")
-print(f"welfare at B1 [$]:\t{row['S_B1']:,.0f}")
+S_hat_R = fl.welfare(theta, market, scenario, dispatch)
+S_hat_R_c = fl.welfare(theta, market, scenario, dispatch_c)
+print(f"welfare at R, exogenous belief [$]:\t{S_hat_R:,.0f}")
+print(f"welfare at R, consistent belief [$]:\t{S_hat_R_c:,.0f}")
+print(f"welfare at B1 [$]:\t{row['S_hat_B1']:,.0f}")
 
 # %%
 # The table for RQ1: steps 2 to 5 and both benchmarks for every load type under
@@ -160,10 +170,10 @@ print(f"welfare at B1 [$]:\t{row['S_B1']:,.0f}")
 print("\nThe table: one row per type (RQ1)")
 t0 = time.time()
 types = fl.named_types(T, WORKLOAD)
-table = fl.table(types, {tau.name: tau}, [market], [scenario])
+table = fl.table(types, [market], [scenario])
 print(f"table time [s]:\t{time.time() - t0:.0f}")
 print("welfare by type [$]:")
-print(table.select("type", "S_B0", "S_B1", "S_R", "efficiency", "value_of_flexibility"))
+print(table.select("type", "S_hat_B0", "S_hat_B1", "S_hat_R", "efficiency", "value_of_flexibility"))
 
 # %%
 # Figure. Top: the energy price at B0 and at R, by hour. Bottom: the preferred

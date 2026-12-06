@@ -7,8 +7,7 @@ cleared, (d, sigma). A price-taker's belief 𝓜̃ is a ``Belief``: a ``Dispatch
 it takes λ, μ and each layer's cost from, and the row of report Table 2 it
 holds. Its bill is then linear in the bid and the best response is a QP. The
 exogenous price-taker's belief is the clearing at (δ, 0); the consistent one's
-is the fixed point ``fixed_point`` closes. A price-setter's belief is the
-market itself (bilevel, not built).
+is the fixed point ``fixed_point`` closes.
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ import cvxpy as cp
 import numpy as np
 
 from .system import Dispatch, Market, Scenario, solve, steps
-from .tariff import Tariff
+from .tariff import bill, peak_hour
 
 
 # ----------------------------------------------------------------------------
@@ -28,17 +27,11 @@ from .tariff import Tariff
 @dataclass(frozen=True)
 class LoadType:
     """θ = (ψ, χ, β, A, κ, p, sells reserve, firm). (ψ, χ, β, A, κ, p) are
-    private: the weight on following δ, the strike (the value of a MWh the load
-    does not consume), the tolerated deviation, the blocks of hours over which
-    energy is conserved (``A`` is (M, T), one row per block), the load's
-    within-hour standard deviation as a share of its consumption, and the
-    believed chance a sold MW is called. The two designations are public.
-    ``sells_reserve``: offers σ at c^σ. ``firm``: the data center's contract,
-    the share of min_t δ_t it keeps firm; the operator may curtail it to that
-    level where serving it costs more than c^shed, unpaid, in exchange for its
-    connection. The contract is the data center's, so it is the same whatever
-    workload runs. A load sells reserve or is curtailable, never both: a MW is
-    headroom or σ."""
+    private; the two designations are public. ``sells_reserve``: the load
+    offers σ at c^σ. ``firm``: the share of min_t δ_t the load keeps firm; the
+    operator may curtail it down to that level, unpaid, and it pays the
+    reserve charge like any other load: the bill has no exemption. A load
+    sells reserve or is curtailable, never both: a MW is headroom or σ."""
 
     psi: float  # the loss rate, $/MWh: cutting a fraction x of δ_t costs 2ψx per MWh cut
     chi: float  # the strike, $/MWh: each MWh below δ_t loses χ
@@ -66,23 +59,21 @@ class LoadType:
         return np.full(delta.shape, self.firm * float(np.min(delta)))
 
 
-# Placeholder values, 2026-11-11 (docs/assumptions.md). (ψ, χ, β, A, κ) by what
-# the data center runs. Training moves work between hours: a penalty on
-# deviation, energy conserved over the window, a wide tolerance. Inference
-# loses the requests it does not serve: a strike, nothing conserved, a narrow
-# tolerance. A is a function of T: one block over the window, or no block.
+# (ψ, χ, β, A, κ) by what the data center runs; placeholder values. Training
+# moves work between hours: a penalty on deviation, energy conserved over the
+# window, a wide tolerance. Inference loses the requests it does not serve: a
+# strike, nothing conserved, a narrow tolerance. A is a function of T.
 WORKLOAD = {
     "training": dict(psi=100.0, chi=0.0, beta=0.5, A=lambda T: np.ones((1, T)), kappa=0.25),
     "inference": dict(psi=0.0, chi=500.0, beta=0.1, A=lambda T: np.zeros((0, T)), kappa=0.15),
 }
-FIRM = 0.9  # the data center's contract: the share of min_t δ_t it keeps firm, whatever it runs
+FIRM = 0.9  # the curtailable contract: the share of min_t δ_t kept firm
 P = 0.05  # the believed chance a sold MW is called
 
 
 def named_types(T: int, workload: str = "training") -> dict[str, LoadType]:
-    """θ₀…θ₃ of the report's type table for a data center running
-    ``workload``, which sets (ψ, χ, β, A, κ). The curtailable row's contract is
-    ``FIRM``, the same for both workloads."""
+    """θ₀…θ₃ for a data center running ``workload``, which sets
+    (ψ, χ, β, A, κ). The curtailable type keeps ``FIRM`` firm."""
     w = {**WORKLOAD[workload], "A": WORKLOAD[workload]["A"](T)}
     return {
         "inflexible": LoadType(**{**w, "beta": 0.0, "A": np.eye(T)}, name="inflexible"),
@@ -93,21 +84,20 @@ def named_types(T: int, workload: str = "training") -> dict[str, LoadType]:
 
 
 # ----------------------------------------------------------------------------
-# V, c^σ, 𝒟_θ, S
+# V, c^σ, 𝒟_θ, Ŝ
 # ----------------------------------------------------------------------------
 def c_sigma(theta: LoadType, delta: np.ndarray) -> np.ndarray:
-    """c^σ = p (χ + 2ψβ), the cost of standing ready: the marginal loss at the
-    band's edge, ∂V/∂d at d = (1 − β)δ, the largest shed the load tolerates,
-    times the chance p it is called. A rate in $/MWh, the same in every hour."""
+    """c^σ = p (χ + 2ψβ), the cost of standing ready, in $/MWh: the marginal
+    loss ∂V/∂d at the band's edge, d = (1 − β)δ, times the chance p the
+    reserve is called. The same in every hour."""
     return np.full(delta.shape, theta.p * (theta.chi + 2.0 * theta.psi * theta.beta))
 
 
 def V(theta: LoadType, delta: np.ndarray, d, sigma):
     """V(d, σ) = −χ Σ_t max(δ_t − d_t, 0) − Σ_t (ψ/δ_t)(d_t − δ_t)² − c^σᵀσ, on
-    what the load consumes and what cleared. The strike χ is the value of each
-    MWh below δ_t, lost. The penalty ψ is per MW of load: with
-    x_t = (δ_t − d_t)/δ_t the loss is ψ δ_t x_t², so a load twice the size
-    loses twice as much from the same fractional cut."""
+    what the load consumes and what cleared. The strike χ is lost on each MWh
+    below δ_t. The penalty ψ is per MW of load: with x_t = (δ_t − d_t)/δ_t the
+    loss is ψ δ_t x_t²."""
     return (
         -theta.chi * cp.sum(cp.pos(delta - d))
         - cp.sum(cp.multiply(theta.psi / delta, cp.square(d - delta)))
@@ -116,10 +106,9 @@ def V(theta: LoadType, delta: np.ndarray, d, sigma):
 
 
 def feasible(theta: LoadType, delta: np.ndarray, d_bid, sigma_bid) -> list:
-    """𝒟_θ as cvxpy constraints: tolerance |d − δ| ≤ βδ, energy conservation
-    A d = A δ, for a load that offers reserve d − σ ≥ (1 − β) δ, and for a
-    curtailable load d ≥ dᶠⁱʳᵐ: it bids at least the level it keeps firm, and
-    what it bids above that is the operator's to curtail."""
+    """𝒟_θ as cvxpy constraints: tolerance |d − δ| ≤ βδ; energy conservation
+    A d = A δ; d − σ ≥ (1 − β) δ for a load that sells reserve and σ = 0 for
+    one that does not; d ≥ dᶠⁱʳᵐ for a curtailable load."""
     cons = [
         d_bid >= 0.0,
         d_bid - delta <= theta.beta * delta,
@@ -136,13 +125,18 @@ def feasible(theta: LoadType, delta: np.ndarray, d_bid, sigma_bid) -> list:
     return cons
 
 
-def S(theta: LoadType, market: Market, scenario: Scenario, d, sigma, g, r, s, C_ordc):
-    """S = V(d, σ) − C_sys + c^σᵀσ, welfare on what the load consumed and what
-    cleared. The offer cost sits in V and in C_sys, so it is added back once.
-    On numbers or variables alike; read a number with ``.value``."""
+def S_hat(theta: LoadType, market: Market, scenario: Scenario, d, sigma, g, r, s, C_ordc):
+    """Ŝ = V(d, σ) − C_sys + c^σᵀσ, expected welfare: measured at dispatch, on
+    what the load consumed and what cleared, with the ORDC's cost in C_sys. The
+    offer cost sits in V and in C_sys, so it is added back once."""
     offer = c_sigma(theta, scenario.delta)
     C_sys = market.C_sys(scenario, g, r, sigma, offer, s, C_ordc)
     return V(theta, scenario.delta, d, sigma) - C_sys + offer @ sigma
+
+
+def welfare(theta: LoadType, market: Market, scenario: Scenario, dispatch: Dispatch) -> float:
+    """Ŝ read off a dispatch, in dollars."""
+    return float(S_hat(theta, market, scenario, dispatch.d, dispatch.sigma, dispatch.g, dispatch.r, dispatch.s, dispatch.C_ordc).value)
 
 
 # ----------------------------------------------------------------------------
@@ -162,34 +156,26 @@ class Belief:
     consistent: bool
 
 
-def payoff(
-    theta: LoadType,
-    tariff: Tariff,
-    scenario: Scenario,
-    belief: Belief,
-    b0: Dispatch,
-    d,
-    sigma,
-):
+def payoff(theta: LoadType, scenario: Scenario, belief: Belief, b0: Dispatch, d, sigma):
     """V(d, σ) − B(d, σ) under the belief, on the consumption and cleared
     reserve the load expects. The ex-ante pools Ĉᵏ come from ``b0``, the
     dispatch at (δ, 0). The charge is linearized at x̂, the bid the belief
     answered; the consistent price-taker knows its share there."""
-    bill = tariff.bill(
+    charges = bill(
         d,
         sigma,
         belief.dispatch,
         scenario.d_other,
         b0,
+        peak_hour(scenario.d_sys),
         d_hat=belief.dispatch.d_bid,
         knows_share=belief.consistent,
     )
-    return V(theta, scenario.delta, d, sigma) - sum(bill.values())
+    return V(theta, scenario.delta, d, sigma) - sum(charges.values())
 
 
 def best_response(
     theta: LoadType,
-    tariff: Tariff,
     scenario: Scenario,
     belief: Belief,
     b0: Dispatch,
@@ -211,7 +197,7 @@ def best_response(
     if belief.consistent and theta.curtailable:
         cut = (believed.d < believed.d_bid - 1e-9).astype(float)
         d_tilde = cp.multiply(1.0 - cut, d_bid) + cut * theta.d_firm(delta)
-    objective = payoff(theta, tariff, scenario, belief, b0, d_tilde, sigma_bid)
+    objective = payoff(theta, scenario, belief, b0, d_tilde, sigma_bid)
     problem = cp.Problem(cp.Maximize(objective), cons)
     solve(problem, solver, {}, "best response")
     return np.asarray(d_bid.value), np.asarray(sigma_bid.value)
@@ -219,7 +205,6 @@ def best_response(
 
 def fixed_point(
     theta: LoadType,
-    tariff: Tariff,
     market: Market,
     scenario: Scenario,
     b0: Dispatch,
@@ -227,25 +212,20 @@ def fixed_point(
     max_iter: int = 50,
     damping: float | None = 0.5,
 ) -> tuple[Dispatch, Dispatch, list[float]]:
-    """The consistent price-taker. Respond to the belief, clear at the response,
-    make that the belief, repeat until the bid stops moving. The belief each
-    round is ``Belief(the last clearing, consistent=True)``, ``b0`` to start:
-    the load knows its own share, so each round also moves the tangent of its
-    charge to the last bid, and it expects curtailment where the last clearing
-    cut it. ``b0`` is the dispatch at (δ, 0), as for ``best_response``.
-    Each step moves a fraction ``damping`` toward the new response; ``None`` is
-    the harmonic step 1/(k+1), which averages out the two-cycles a step merit
-    order produces at scarcity hours. Returns the dispatch at the response
-    (its ``d_bid`` is the bid), the dispatch the final bid answered to, and the
-    bid's change each round. If ``history[-1]`` is above ``tol`` the map did
-    not settle: price-taking is the wrong model there."""
+    """The consistent price-taker: respond to the belief, clear at the
+    response, make that clearing the belief, and repeat until the bid moves
+    less than ``tol``. The belief each round is
+    ``Belief(the last clearing, consistent=True)``, starting from ``b0``, the
+    dispatch at (δ, 0). Each step moves a fraction ``damping`` toward the new
+    response; ``None`` is the harmonic step 1/(k+1), which averages a
+    two-cycle. Returns the dispatch at the final bid, the dispatch that bid
+    answered, and the bid's change each round; a last change above ``tol``
+    means the map did not settle."""
     delta, T = scenario.delta, scenario.T
     offer, d_firm = c_sigma(theta, delta), theta.d_firm(delta)
     dispatch, believed, d_prev, sigma_prev, history = b0, b0, delta.copy(), np.zeros(T), []
     for k in range(max_iter):
-        d_bid, sigma_bid = best_response(
-            theta, tariff, scenario, Belief(dispatch, consistent=True), b0, solver=market.solver
-        )
+        d_bid, sigma_bid = best_response(theta, scenario, Belief(dispatch, consistent=True), b0, solver=market.solver)
         step = damping if damping is not None else 1.0 / (k + 1)
         d_bid = step * d_bid + (1 - step) * d_prev
         sigma_bid = step * sigma_bid + (1 - step) * sigma_prev
@@ -266,12 +246,10 @@ def fixed_point(
 # B1
 # ----------------------------------------------------------------------------
 def planner(theta: LoadType, market: Market, scenario: Scenario) -> tuple[np.ndarray, np.ndarray]:
-    """B1: max S over (d_bid, σ_bid) ∈ 𝒟_θ, the load's and the operator's
-    variables in one program. A curtailable type gives the planner the
-    operator's instrument: headroom above dᶠⁱʳᵐ counts toward reserve. The
-    planner consumes its bid, d = d_bid; curtailment below the bid is the
-    operator's scarcity action, not a scheduling device. Returns the bid
-    (d_bid, σ_bid); S^B1 is read from its clearing, as for R."""
+    """B1: max Ŝ over (d_bid, σ_bid) ∈ 𝒟_θ, the load's and the operator's
+    variables in one program. The planner consumes its bid, d = d_bid; a
+    curtailable type's headroom above dᶠⁱʳᵐ counts toward reserve. Returns the
+    bid (d_bid, σ_bid)."""
     T, J, delta = scenario.T, scenario.J, scenario.delta
     d_bid, sigma_bid = cp.Variable(T), cp.Variable(T)
     sigma = cp.Variable(T, nonneg=True)  # what clears
@@ -286,7 +264,7 @@ def planner(theta: LoadType, market: Market, scenario: Scenario) -> tuple[np.nda
     cons = feasible(theta, delta, d_bid, sigma_bid) + list(
         market.constraints(scenario, d_bid, sigma, g, r, s, z, sigma_bid, d_firm).values()
     )
-    welfare = S(theta, market, scenario, d_bid, sigma, g, r, s, C_ordc)
+    welfare = S_hat(theta, market, scenario, d_bid, sigma, g, r, s, C_ordc)
     problem = cp.Problem(cp.Maximize(welfare), cons)
     solve(problem, market.solver, market.solver_options, "planner")
     return np.asarray(d_bid.value), np.asarray(sigma_bid.value)

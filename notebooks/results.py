@@ -168,7 +168,7 @@ for (setting, belief), c, workload, (contract, kind), week in product(SETTINGS, 
     theta = fl.named_types(T, workload)[kind]
     theta = replace(theta, chi=setting["scale"] * theta.chi, psi=setting["scale"] * theta.psi)
     theta = replace(theta, **{k: setting[k] for k in ("chi", "psi", "kappa") if setting[k] is not None})
-    row = fl.summary(theta, fl.named_tariffs(scenario)["tau_0"], markets_[c], scenario, BELIEFS[belief], draws=DRAWS)
+    row = fl.summary(theta, markets_[c], scenario, BELIEFS[belief], draws=DRAWS)
     new.append({**row, **tags})
     print(f"{time.time() - t0:5.0f} s\t{c}\t{workload}\t{belief}\t{setting}\tweek {week}", flush=True)
 if new:
@@ -200,8 +200,8 @@ base = at(rows, BASE)
 # The two tables, for a set of weeks.
 def flexibility(rows: pl.DataFrame, group: list[str] = GROUP) -> pl.DataFrame:
     """Table 1. What the load's flexibility is worth and where the money goes,
-    the weeks summed, in M$. Flexibility value is S^B1 − S^B0. The tariff loses
-    S^B1 − S^R, also as a share of the value. The bill changes are R less B0:
+    the weeks summed, in M$. Flexibility value is Ŝ^B1 − Ŝ^B0. The tariff loses
+    Ŝ^B1 − Ŝ^R, also as a share of the value. The bill changes are R less B0:
     the load's, and everyone else's. The fleet's rent change is what generators
     earn above fuel and reserve offers at R, less at B0."""
     return rows.group_by(group, maintain_order=True).agg(
@@ -225,10 +225,17 @@ def after_dispatch(rows: pl.DataFrame, group: list[str] = GROUP) -> pl.DataFrame
     variability [MWh]. A simulated run of the weeks is one draw of each week:
     shed is summed over the weeks within a draw, then reported as its mean over
     draws, the mean of the worst 5% of draws, and the worst draw. With every
-    week of the year a draw is a simulated year. Realized welfare is S with the
+    week of the year a draw is a simulated year. Realized welfare is Ŝ with the
     ORDC's cost replaced by the mean shed at c^shed, which compares constructs
-    [M$]. Two trips is the shed if the two thermal units with the most output
-    and reserve trip together, in the worst hour [MW]."""
+    [M$]. One trip and two trips are the shed if the thermal unit with the most
+    output and reserve trips, or the two with the most, in the worst hour of
+    the weeks [MW]; welfare under each is realized welfare with that one hour's
+    shed in place of the mean [M$]."""
+
+    def under(k: int, at: str) -> pl.Expr:
+        S, mw = pl.col(f"S_worst_{k}{at}"), pl.col(f"worst_{k}{at}")  # a week's welfare under its own worst hour, and that hour's shed
+        return ((S + fl.VOLL * mw).sum() - fl.VOLL * mw.max()) / M  # the trip happens once, in the worst week
+
     by_draw = (
         rows.select(*group, "shed_draws_b0", "shed_draws")
         .with_columns(pl.int_ranges(pl.col("shed_draws").list.len()).alias("draw"))
@@ -252,8 +259,14 @@ def after_dispatch(rows: pl.DataFrame, group: list[str] = GROUP) -> pl.DataFrame
         pl.col("reserve_min").min().alias("lowest reserve, R"),
         (pl.col("S_realized_b0").sum() / M).alias("realized welfare, B0"),
         (pl.col("S_realized").sum() / M).alias("realized welfare, R"),
+        pl.col("worst_1_b0").max().alias("one trip, B0"),
+        pl.col("worst_1").max().alias("one trip, R"),
         pl.col("worst_2_b0").max().alias("two trips, B0"),
         pl.col("worst_2").max().alias("two trips, R"),
+        under(1, "_b0").alias("welfare under one trip, B0"),
+        under(1, "").alias("welfare under one trip, R"),
+        under(2, "_b0").alias("welfare under two trips, B0"),
+        under(2, "").alias("welfare under two trips, R"),
     )
     first = [*group, "reserve cost, B0", "reserve cost, R", "lowest reserve, B0", "lowest reserve, R"]
     return held.join(shed, on=group, how="left").select(*first, *shed.columns[len(group):], pl.exclude(*first, *shed.columns))

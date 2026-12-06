@@ -14,17 +14,15 @@
 # max(0, cost − rent), the scarcity hours in the year and in week 29, and the
 # energy shed. An hour is scarce when μ_t is above every reserve offer.
 #
-# Set 2026-11-11 at 0.06, where ERCOT's rent (1,796 M$) meets the fleet's
-# investment cost (1,757 M$, round placeholders). Both markets price their top
+# The margin is 0.06, where ERCOT's rent (1,796 M$) meets the fleet's
+# investment cost (1,757 M$, round placeholders). Both markets hold their top
 # price up to twice the largest unit (800 MW); ERCOT's curve then pays down to
 # about $190 at 1,138 MW and PJM's pays $300 to 848 MW. At 0.06 ERCOT's reserve
 # price is above $100 in 61 hours of the year and above $1,000 in 34; PJM's is
 # above $100 in 17 and never above $1,000; PJM's rent is 683 M$, so about
 # 1,070 M$ of the fleet's cost is left to its pool. Neither market sheds load
-# in dispatch. Dispatch does not model outages, so the margin is capacity that is spare
-# at the tightest hour. Earlier settings: 0.08 until 2026-11-11 (γ d_sys in
-# the reserve rows, a day-ahead forecast error, a hard row for PJM), then
-# 0.027 for a few hours (ERCOT's level at one unit).
+# in dispatch. Dispatch does not model outages, so the margin is capacity that
+# is spare at the tightest hour.
 
 # %%
 import time

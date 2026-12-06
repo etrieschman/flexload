@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from flexload.system import HOURS_PER_YEAR, C_inv, Expectation, Market, ORDC, Points, margin, named_ordcs, rent, steps, tighten
+from flexload.system import HOURS_PER_YEAR, C_inv, Expectation, Market, Normal, ORDC, Points, margin, named_ordcs, rent, steps, tighten
 
 
 def b0(market, small, d_firm=None):
@@ -149,6 +149,27 @@ def test_ercot_prices_the_contingency_at_the_top_price(small):
     assert edges[0] == 0.0 and prices[0] == top  # the top price up to R̲
     assert np.all(np.diff(edges) > 0) and np.all(np.diff(prices) < 0)
     assert 0.5 * top < prices[1] < 0.75 * top  # a mean shifted up half a standard deviation is exceeded 69% of the time
+
+
+def test_a_normal_error_can_differ_by_hour(small):
+    """A 10 MW contingency, then a normal error. With (T,) vectors each hour
+    has its own steps: equal hours give the one curve's dispatch, and an hour
+    with three times the error holds more reserve."""
+    priced = replace(small, cost_res=np.full(3, 30.0))  # reserve at $30, so the LP stops partway down the curve
+    T, v = small.T, 10.0
+    wide = v * np.array([1.0, 1.0, 3.0, 1.0])
+
+    def clear(error):
+        curve = ORDC(10.0, np.zeros(3), error, Expectation(100.0))
+        return steps(curve, 5000.0)[0], b0(Market(curve, C_inv_year=0.0), priced)
+
+    (e_one, one), (e_same, same), (e_wide, hourly) = clear(Normal(0.5 * v, v)), clear(Normal(np.full(T, 0.5 * v), np.full(T, v))), clear(Normal(0.5 * wide, wide))
+    assert e_same.shape == (e_one.size, T) and np.array_equal(e_same, np.tile(e_one[:, None], T))
+    assert np.allclose(same.r.sum(axis=0), one.r.sum(axis=0), atol=1e-6) and np.allclose(same.mu, one.mu, atol=1e-6)
+    assert np.allclose(e_wide[:, 2], 3.0 * e_one) and np.allclose(e_wide[:, 0], e_one)
+    R_one, R_hourly = one.r.sum(axis=0), hourly.r.sum(axis=0)
+    assert np.allclose(R_hourly[[0, 1, 3]], R_one[[0, 1, 3]], atol=1e-6)
+    assert np.isclose(R_hourly[2] - 10.0, 3.0 * (R_one[2] - 10.0), atol=1e-6)  # the reserve above the contingency scales with the error
 
 
 def test_pjm_runs_short_of_reserve_before_it_sheds_load(small):
