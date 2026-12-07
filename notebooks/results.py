@@ -238,9 +238,9 @@ def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
                     "strategy": strategy,
                     "reserve cost [M$]": x[f"reserve_cost{at}"].sum() / M,
                     "lowest reserve [MW]": x[f"reserve_min{at}"].min(),
-                    "shed, mean [MWh]": shed.mean(),
-                    "shed, worst 5% [MWh]": np.sort(shed)[-tail:].mean(),
-                    "shed, worst draw [MWh]": shed.max(),
+                    "shed [mean, MWh]": shed.mean(),
+                    "shed [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
+                    "shed [worst draw, MWh]": shed.max(),
                     "worst-1 [MW]": x[f"worst_1{at}"].max(),
                     "worst-2 [MW]": x[f"worst_2{at}"].max(),
                     r"$\hat S$ [M$]": x["S_hat_B0" if at else "S_hat_R"].sum() / M,
@@ -273,8 +273,8 @@ if SENSITIVITIES:
         "efficiency [%]",
         r"$\Delta$rent [M$]",
         "reserve cost [M$]",
-        "shed, mean [MWh]",
-        "shed, worst 5% [MWh]",
+        "shed [mean, MWh]",
+        "shed [worst 5%, MWh]",
         "$S$ [M$]",
     )
     print(f"\nTable 3: how sensitive the answers are to each parameter, {span}, R under the exogenous belief, {SENSITIVITY_CONSTRUCTS}")
