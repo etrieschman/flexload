@@ -15,7 +15,7 @@
 # | 2 | RQ3. When the imbalance realizes, how much energy goes unserved under each construct, and at what reserve cost? | construct × workload × strategy (B0, R) |
 # | 3 | How sensitive are the answers to each parameter, and to the data center's belief? | setting × construct × workload |
 #
-# RQ4, learning, is `learning.py`, Tables 4 and 5. Every construct runs with
+# RQ4, learning, is `learning.py`, Table 4. Every construct runs with
 # today's tariff. Tables 1 to 3 sum the weeks run. Tables go to
 # `notebooks/tables` as .csv and as booktabs .tex for `\input`; with
 # `FLEXLOAD_OUT` set (in the environment or in `.env` at the repo root) each
@@ -43,11 +43,14 @@ pl.Config.set_tbl_width_chars(1000)
 # Settings.
 T = 168
 TIGHT = (29, 34, 35, 28)  # the four tightest weeks; 29 holds the year's tightest hour
-WEEKS = tuple(range(52))  # the weeks of Tables 1 and 2; TIGHT for a quick look
+YEAR = tuple(range(52))
+WEEKS = YEAR  # the weeks of Tables 1 and 2; TIGHT for a quick look
 SENSITIVITY_WEEKS = TIGHT  # the weeks of Table 3
 CONSTRUCTS = ("ercot", "pjm", "n-1")
 WORKLOADS = ("training", "inference")
-BELIEF = "exogenous"  # the data center's belief at R; the consistent one is a sensitivity
+BELIEF = (
+    "exogenous"  # the data center's belief at R; the consistent one is a sensitivity
+)
 ALPHA, MARGIN, RESERVE_OFFER = (
     0.1,
     0.06,
@@ -56,7 +59,9 @@ ALPHA, MARGIN, RESERVE_OFFER = (
 # The sensitivities (report Table 4): one value changed for both workloads,
 # or one for each; the belief is a value. {} runs none.
 SENSITIVITIES = {
-    "consistent belief": {"belief": "consistent"},  # about a minute per row and week; the exogenous one a few seconds
+    "consistent belief": {
+        "belief": "consistent"
+    },  # about a minute per row and week; the exogenous one a few seconds
     "margin 4%": {"margin": 0.04},
     "margin 10%": {"margin": 0.10},
     "size 5%": {"alpha": 0.05},
@@ -68,7 +73,9 @@ SENSITIVITIES = {
         "inference": {"chi": 3000.0},
     },  # the spot value of compute, Billimoria and Byers 2026, and the penalty whose loss at the band's edge matches it
     "kappa 10%": {"kappa": 0.10},
-    "kappa 20%": {"kappa": 0.20},  # between the workloads' κ, and the learners' prior mean
+    "kappa 20%": {
+        "kappa": 0.20
+    },  # between the workloads' κ, and the learners' prior mean
     "kappa 35%": {"kappa": 0.35},
     "kappa 50%": {"kappa": 0.50},
 }
@@ -245,7 +252,9 @@ def rows(setting: str, values: dict, weeks_run: tuple = WEEKS) -> pl.DataFrame:
             row = hit.row(0, named=True)
         else:
             row = (
-                fl.summary(theta, markets_[c], scenario, belief == "consistent", draws=DRAWS)
+                fl.summary(
+                    theta, markets_[c], scenario, belief == "consistent", draws=DRAWS
+                )
                 | key
             )
             cached = pl.concat(
@@ -308,7 +317,10 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
 # draws, the mean of the worst 5% of draws, and the worst draw. Ŝ is
 # expected welfare at dispatch; S is realized welfare, Ŝ with the ORDC's cost
 # replaced by the mean shed at c^shed.
-STRATEGIES = {"B0": "_b0", "R": ""}  # the data center at B0, then at R; the suffix of the row's columns
+STRATEGIES = {
+    "B0": "_b0",
+    "R": "",
+}  # the data center at B0, then at R; the suffix of the row's columns
 
 
 def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
@@ -356,7 +368,10 @@ save(realized(base, ["workload", "construct"]), "table_2", digits=1)
 if SENSITIVITIES:
     group = ["setting", "workload", "construct"]
     part = pl.concat(
-        [rows(name, values, SENSITIVITY_WEEKS) for name, values in ({"base": {}} | SENSITIVITIES).items()],
+        [
+            rows(name, values, SENSITIVITY_WEEKS)
+            for name, values in ({"base": {}} | SENSITIVITIES).items()
+        ],
         how="diagonal_relaxed",
     )  # the fixed point's columns are null under the exogenous belief
     part = part.filter(pl.col("construct").is_in(SENSITIVITY_CONSTRUCTS))
