@@ -308,11 +308,13 @@ def named_ordcs(scenario: Scenario) -> dict[str, ORDC]:
     ``ercot``: R̲ at twice the largest thermal unit's nameplate; the normal
     fit to the error with its mean shifted up by half its standard deviation;
     the expectation at VOLL less the highest fuel cost.
-    ``pjm``: twice the largest online thermal unit; PJM's second step as an
-    error (zero, or the extended requirement with probability 300/850); the
-    expectation at the $850 penalty.
-    ``n-1``: the largest online thermal unit, no error, the maximum: a hard
-    requirement."""
+    ``pjm``: twice the largest online thermal unit, at least twice the largest
+    unit's nameplate; PJM's second step as an error (zero, or the extended
+    requirement with probability 300/850); the expectation at the $850 penalty.
+    ``n-1``: the largest online thermal unit, at least the largest unit's
+    nameplate, no error, the maximum: a hard requirement.
+    The floors hold the requirement in hours when renewables serve all load
+    and every thermal unit is off, where the largest online unit is zero."""
     thermal = (scenario.units @ ~scenario.renewable > 0).astype(float)
     largest = float((scenario.units @ (scenario.nameplate * ~scenario.renewable)).max())
     m, v = scenario.error_fit.m, scenario.error_fit.v
@@ -323,8 +325,8 @@ def named_ordcs(scenario: Scenario) -> dict[str, ORDC]:
             CONTINGENCY_MULTIPLE * largest, np.zeros(thermal.size), Normal(m + ERCOT_SHIFT * v, v),
             Expectation(VOLL - float(scenario.cost_gen.max())), "ercot",
         ),
-        "pjm": ORDC(0.0, CONTINGENCY_MULTIPLE * thermal, extended, Expectation(PJM_PENALTY), "pjm"),
-        "n-1": ORDC(0.0, thermal, Points(np.zeros(1), np.ones(1)), Maximum(), "n-1"),
+        "pjm": ORDC(CONTINGENCY_MULTIPLE * largest, CONTINGENCY_MULTIPLE * thermal, extended, Expectation(PJM_PENALTY), "pjm"),
+        "n-1": ORDC(largest, thermal, Points(np.zeros(1), np.ones(1)), Maximum(), "n-1"),
     }
 
 
