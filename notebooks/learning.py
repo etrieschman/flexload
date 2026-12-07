@@ -294,3 +294,5 @@ fig.tight_layout()
 fig.savefig(figures / "figure_kappa_hat.png", dpi=200)
 if OUT is not None:
     shutil.copy(figures / "figure_kappa_hat.png", OUT / "figure_kappa_hat.png")
+
+# %%
