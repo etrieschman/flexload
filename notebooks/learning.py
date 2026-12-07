@@ -21,9 +21,11 @@
 # | 5 | How much does the first week's estimate depend on the draw? | workload × learner |
 #
 # Rows are cached in `notebooks/tables/learning.parquet`: a row already there
-# is read, not recomputed. Delete that file after the code or a prior changes.
+# is read, not recomputed. The key carries a hash of `src/flexload` and the
+# week's κ̂, so rows from older code or another prior are left unread.
 
 # %%
+import hashlib
 import os
 import shutil
 import time
@@ -122,7 +124,8 @@ assert (edges == edges_0[:, None]).all() and np.array_equal(prices, prices_0)
 # the data center and everyone else pay. z does not depend on dispatch, so one
 # seed gives every operator the same path within a workload. κ̂ is in the key:
 # a learner's row depends on the weeks played before it.
-KEY = ["operator", "workload", "start", "kappa_hat", "seed", "draws"]
+SOURCE = hashlib.sha1(b"".join(p.read_bytes() for p in sorted(Path(fl.__file__).parent.glob("*.py")))).hexdigest()[:8]
+KEY = ["source", "operator", "workload", "start", "kappa_hat", "seed", "draws"]
 path = tables / "learning.parquet"  # parquet: each row keeps its draws as a list
 cached = pl.read_parquet(path) if path.exists() and not REFRESH else None
 done = set(cached.select(KEY).iter_rows()) if cached is not None else set()
@@ -138,14 +141,14 @@ for (operator, prior), workload in product(OPERATORS.items(), WORKLOADS):
         z = theta.kappa * rng.standard_normal((T, 12))  # what the operator meters this week, η / d
         if prior:
             a, b = a + z.size / 2, b + (z**2).sum() / 2
-        if (operator, workload, scenario.start, kappa_hat, SEED, DRAWS) in done:
+        if (SOURCE, operator, workload, scenario.start, kappa_hat, SEED, DRAWS) in done:
             continue
         delta = scenario.delta
         offer = fl.c_sigma(theta, delta)
         b0 = market(kappa_hat, delta).clear(scenario, delta, np.zeros(T), offer)
         d_bid, sigma_bid = fl.best_response(theta, scenario, fl.Belief(b0, consistent=False), b0)
         dispatch = market(kappa_hat, d_bid).clear(scenario, d_bid, sigma_bid, offer)
-        row = {"operator": operator, "workload": workload, "week": week, "start": scenario.start, "seed": SEED, "draws": DRAWS, "kappa_hat": kappa_hat}
+        row = {"source": SOURCE, "operator": operator, "workload": workload, "week": week, "start": scenario.start, "seed": SEED, "draws": DRAWS, "kappa_hat": kappa_hat}
         for at, x in (("_b0", b0), ("", dispatch)):
             out = fl.outcomes(theta, market(kappa_hat, x.d_bid), scenario, x, DRAWS)
             row |= {
@@ -161,7 +164,8 @@ if new:
     cached.write_parquet(path)
 rows = (
     cached.filter(
-        pl.col("operator").is_in(list(OPERATORS))
+        (pl.col("source") == SOURCE)
+        & pl.col("operator").is_in(list(OPERATORS))
         & pl.col("workload").is_in(WORKLOADS)
         & pl.col("start").is_in([weeks[w].start for w in WEEKS])
         & (pl.col("seed") == SEED)

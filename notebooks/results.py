@@ -5,7 +5,8 @@
 # The settings cell says what is run: the weeks (four or the year), the
 # constructs, the workloads, the belief, and the sensitivities. Rows are
 # cached in `notebooks/tables/rows.parquet`, so a run only computes what the
-# cache does not hold; delete the file after the code changes.
+# cache does not hold; a row's key carries a hash of `src/flexload`, so rows
+# from older code are left unread, not reused.
 #
 # | table | question | rows |
 # |---|---|---|
@@ -21,6 +22,7 @@
 # .tex is also copied there.
 
 # %%
+import hashlib
 import os
 import shutil
 import time
@@ -176,8 +178,12 @@ rent_year = dict(
 # belief: B0, the data center's response R under its belief, the planner's B1,
 # settlement, and realized dispatch over DRAWS draws. The data center is the
 # workload's mover type with a setting's values in place of its own; a row's
-# key is every value that went into it.
+# key is every value that went into it and the code it ran.
+SOURCE = hashlib.sha1(
+    b"".join(p.read_bytes() for p in sorted(Path(fl.__file__).parent.glob("*.py")))
+).hexdigest()[:8]
 KEY = [
+    "source",
     "construct",
     "workload",
     "belief",
@@ -215,6 +221,7 @@ def rows(setting: str, values: dict) -> pl.DataFrame:
             **{k: v for k, v in own.items() if k in ("chi", "psi", "kappa")},
         )
         key = dict(
+            source=SOURCE,
             construct=c,
             workload=workload,
             belief=belief,
