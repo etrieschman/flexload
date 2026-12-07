@@ -127,20 +127,24 @@ def tex(
     groups: dict[str, list[str]] | None = None,
 ) -> None:
     """Write ``table`` as a booktabs ``tabular`` for ``\\input`` inside a table
-    environment the document controls. Column names are the headers, written as
-    given; floats get ``digits`` decimals, integers none, both thousands
-    separators; nulls print as --. ``groups`` maps a header that spans several
-    adjacent columns to their names; it adds a first header row with the spans."""
+    environment the document controls. Column names are the headers, with
+    LaTeX's special characters escaped, as in every string cell; floats get
+    ``digits`` decimals, integers none, both thousands separators; nulls print
+    as --. ``groups`` maps a header that spans several adjacent columns to
+    their names; it adds a first header row with the spans."""
+
+    def text(v: str) -> str:
+        return "".join("\\" + c if c in "$%&#_" else c for c in v)
 
     def cell(v) -> str:
         if v is None or (isinstance(v, float) and np.isnan(v)):
             return "--"
         if isinstance(v, float):
             return f"{round(v, digits) or 0.0:,.{digits}f}"  # no −0
-        return f"{v:,d}" if isinstance(v, int) else str(v)
+        return f"{v:,d}" if isinstance(v, int) else text(str(v))
 
     align = "".join("r" if dt.is_numeric() else "l" for dt in table.dtypes)
-    header = [" & ".join(table.columns) + r" \\"]
+    header = [" & ".join(text(c) for c in table.columns) + r" \\"]
     if groups:
         cols, cells, rules = list(table.columns), [""] * table.width, []
         for name, members in groups.items():
@@ -148,7 +152,7 @@ def tex(
             a, b = min(idx), max(idx)
             if idx != list(range(a, b + 1)):
                 raise ValueError(f"group {name!r} must span adjacent columns")
-            cells[a] = rf"\multicolumn{{{b - a + 1}}}{{c}}{{{name}}}"
+            cells[a] = rf"\multicolumn{{{b - a + 1}}}{{c}}{{{text(name)}}}"
             cells[a + 1 : b + 1] = [None] * (b - a)
             rules.append(rf"\cmidrule(lr){{{a + 1}-{b + 1}}}")
         header = [" & ".join(c for c in cells if c is not None) + r" \\", " ".join(rules), *header]

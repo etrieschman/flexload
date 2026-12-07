@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import numpy as np
+import polars as pl
 
 from flexload.load import Belief, LoadType, best_response, c_sigma, fixed_point, named_types, planner, welfare
 from flexload.metrics import respond, settle, summary, table
@@ -157,3 +158,13 @@ def test_a_zero_investment_pool_bills_nothing(small):
     dispatch, b0, _, _ = respond(named_types(small.T)["mover"], market, small)
     assert settle(small, dispatch, b0)["investment"] == 0.0
     assert settle(small, dispatch, b0, own=False)["investment"] == 0.0
+
+
+def test_tex_escapes_latex_characters(tmp_path):
+    from flexload.metrics import tex
+
+    path = tmp_path / "t.tex"
+    tex(pl.DataFrame({"rent [M$]": [1.5], "loses [%]": [2.0], "a_b": ["x&y"]}), path, digits=1)
+    out = path.read_text()
+    assert r"rent [M\$]" in out and r"loses [\%]" in out and r"a\_b" in out and r"x\&y" in out
+    assert "1.5 & 2.0 & x" in out

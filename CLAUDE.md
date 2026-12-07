@@ -116,13 +116,13 @@ src/flexload/
   metrics.py  settle; fairness; respond; summary; table; tex
 notebooks/walkthrough.py          jupytext cells; the documentation
 notebooks/results.py              the results tables, in cells: settings at the top (weeks, constructs, workloads, beliefs, the base setting and the sensitivities of report Table 4); rows cached in notebooks/tables/rows.parquet, keyed by every setting; writes .csv and .tex to notebooks/tables and copies .tex to FLEXLOAD_OUT (`.env`, gitignored)
-notebooks/learning.py             the learning run (report RQ4), in cells: three operators on the ERCOT construct over the weeks in order, B0 and R under the exogenous belief; rows cached in notebooks/tables/learning.parquet; writes tables 5 to 7, kappa_hat.csv and figure_kappa_hat.png
+notebooks/learning.py             the learning run (report RQ4), in cells: three operators on the ERCOT construct over the weeks in order, B0 and R under the exogenous belief; rows cached in notebooks/tables/learning.parquet; writes tables 4 to 6, kappa_hat.csv and figure_kappa_hat.png
 notebooks/tune_reserve_margin.py  the reserve-margin sweep behind the calibration
 tests/        conftest (3-generator, 4-hour scenario); test_system, test_tariff, test_load, test_realized
 docs/         assumptions.md (each assumption and its gap with reality); specifications.md (frozen); catalog/large_load_arrangements.md (designations), catalog/bill_decomposition.md (every ERCOT charge)
 ```
 
-Imports run one way: system ← tariff ← load ← realized ← metrics. 48 tests.
+Imports run one way: system ← tariff ← load ← realized ← metrics. 49 tests.
 
 ## What is built and what is not
 

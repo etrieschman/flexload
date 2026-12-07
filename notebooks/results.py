@@ -9,13 +9,13 @@
 # | table | question | rows |
 # |---|---|---|
 # | 0 | How do the constructs differ before the data center responds? | construct, over the baseline year |
-# | 1 | RQ1. What is the data center's flexibility worth under each construct, and how is that value split between it and other customers? | construct × workload × contract × belief |
-# | 2 | RQ2. How much of the fleet's fixed cost does generators' rent cover under each construct, before and after the data center responds? | the same |
-# | 3 | RQ3. When the imbalance realizes, how much energy goes unserved under each construct, and at what reserve cost? | the same |
-# | 4 | How sensitive are the answers to each parameter? | sensitivity × construct × workload |
+# | 1 | RQ1. What is the data center's flexibility worth under each construct, and how is that value split between it and other customers? RQ2. How much of the fleet's fixed cost does generators' rent cover, before and after the data center responds? | construct × workload × belief |
+# | 2 | RQ3. When the imbalance realizes, how much energy goes unserved under each construct, and at what reserve cost? | construct × workload × strategy (B0, R under each belief) |
+# | 3 | How sensitive are the answers to each parameter? | setting × construct × workload |
 #
-# RQ4, learning, is `learning.py`, Tables 5 to 7. Every construct runs with
-# today's tariff, tau_0. Tables 1 to 4 sum the weeks in `WEEKS`. Rows are cached in `notebooks/tables/rows.parquet`: a row already
+# RQ4, learning, is `learning.py`, Tables 4 to 6. Every construct runs with
+# today's tariff, tau_0. Tables 1 to 3 sum the weeks in `WEEKS`. Each table
+# fits a portrait page. Rows are cached in `notebooks/tables/rows.parquet`: a row already
 # there is read, not recomputed. Delete that file after the code changes.
 # Tables go to `notebooks/tables` as .csv and as booktabs .tex for `\input`;
 # with `FLEXLOAD_OUT` set (in the environment or in `.env` at the repo root)
@@ -186,7 +186,8 @@ rows = cached.filter(
     & (pl.col("draws") == DRAWS)
 )
 print(f"rows: {rows.height} ({len(new)} computed, {rows.height - len(new)} read)")
-GROUP = ["construct", "workload", "contract", "belief"]
+GROUP = ["construct", "workload", "belief"]
+STRATEGIES = ("B0", "R, exogenous belief", "R, consistent belief")
 others = pl.sum_horizontal("fairness_energy", "fairness_reserve", "fairness_investment")
 
 
@@ -195,106 +196,95 @@ def at(rows: pl.DataFrame, setting: dict) -> pl.DataFrame:
     return rows.filter(pl.all_horizontal(pl.col(k).is_null() if v is None else pl.col(k) == v for k, v in setting.items()))
 
 
+def ordered(table: pl.DataFrame) -> pl.DataFrame:
+    """Rows in the order of the settings: construct, workload, belief or strategy."""
+    order = {"construct": CONSTRUCTS, "workload": WORKLOADS, "belief": tuple(BELIEFS), "strategy": STRATEGIES}
+    keys = [k for k in order if k in table.columns]
+    return table.with_columns(pl.col(k).cast(pl.Enum(order[k])) for k in keys).sort(keys).with_columns(pl.col(k).cast(pl.String) for k in keys)
+
+
 base = at(rows, BASE)
+print("\nThe consistent price-taker's fixed point: the bid's last change [MW], by week; above the tolerance the map did not settle")
+print(base.filter(pl.col("belief") == "consistent").pivot("start", index=["construct", "workload"], values="last_change"))
 
 # %%
-# The three tables for a set of weeks, one per research question.
+# The two tables for a set of weeks: Table 1 for RQ1 and RQ2, Table 2 for RQ3.
 def flexibility(rows: pl.DataFrame, group: list[str] = GROUP) -> pl.DataFrame:
-    """Table 1, RQ1. What the data center's flexibility is worth and who gets
-    it, the weeks summed, in M$. Flexibility value is Ŝ^B1 − Ŝ^B0. The tariff
-    loses Ŝ^B1 − Ŝ^R, also as a share of the value. The bill changes are R less
-    B0: the data center's, and everyone else's."""
-    return rows.group_by(group, maintain_order=True).agg(
-        (pl.col("value_of_flexibility").sum() / M).alias("flexibility value"),
-        (pl.col("efficiency").sum() / M).alias("tariff loses"),
-        pl.when(pl.col("value_of_flexibility").sum() > 0.005 * M)  # blank where the value rounds to zero
-        .then(100 * pl.col("efficiency").sum() / pl.col("value_of_flexibility").sum())
-        .alias("loses [%]"),
-        ((pl.col("bill_total") - pl.col("bill_b0_total")).sum() / M).alias("load's bill"),
-        (others.sum() / M).alias("others' bill"),
-        pl.col("last_change").max().alias("fixed point, last change [MW]"),
-    )
-
-
-def rents(rows: pl.DataFrame, group: list[str] = GROUP) -> pl.DataFrame:
-    """Table 2, RQ2. How much of the fleet's fixed cost generators' rent covers
-    under each construct, before and after the data center responds. Rent is
-    what generators earn above fuel and reserve offers. Over the weeks summed:
-    rent at B0, at R, and the change [M$]. Over the year: rent at B0 is the
-    baseline year's (Table 0), rent at R is that plus the change over the weeks
-    summed, each as a share of the fleet's fixed cost [%]. The year's share at
-    R is exact when the year is run; otherwise the response in the weeks not
-    run counts as zero."""
+    """Table 1, RQ1 and RQ2. What the data center's flexibility is worth and who
+    gets it, and what generators' rent covers of the fleet's fixed cost, the
+    weeks summed. Flexibility value is Ŝ^B1 − Ŝ^B0 [M$]; the tariff loses
+    Ŝ^B1 − Ŝ^R of it [%]. The bill changes are R less B0: the data center's
+    and everyone else's [M$]. Rent is what generators earn above fuel and
+    reserve offers; its change is R less B0 over the weeks [M$]. Rent covers
+    the fleet's fixed cost over the year at B0 (the baseline year, Table 0) and
+    at R, that plus the change over the weeks summed [%]: exact when the year
+    is run, otherwise the response in the weeks not run counts as zero."""
     year_b0 = table_0.select("construct", (pl.col("rent [M$]") * M).alias("year_b0"))
     return (
         rows.group_by(group, maintain_order=True)
         .agg(
-            (pl.col("rent_b0").sum() / M).alias("rent at B0"),
-            (pl.col("rent").sum() / M).alias("rent at R"),
-            ((pl.col("rent") - pl.col("rent_b0")).sum() / M).alias("rent change"),
+            (pl.col("value_of_flexibility").sum() / M).alias("flexibility value [M$]"),
+            pl.when(pl.col("value_of_flexibility").sum() > 0.005 * M)  # blank where the value rounds to zero
+            .then(100 * pl.col("efficiency").sum() / pl.col("value_of_flexibility").sum())
+            .alias("tariff loses [%]"),
+            ((pl.col("bill_total") - pl.col("bill_b0_total")).sum() / M).alias("data center's bill [M$]"),
+            (others.sum() / M).alias("others' bill [M$]"),
+            ((pl.col("rent") - pl.col("rent_b0")).sum() / M).alias("rent change [M$]"),
         )
         .join(year_b0, on="construct", how="left")
         .with_columns(
-            pl.lit(fleet / M).alias("fleet cost"),
-            (100 * pl.col("year_b0") / fleet).alias("covers over the year at B0 [%]"),
-            (100 * (pl.col("year_b0") + M * pl.col("rent change")) / fleet).alias("covers over the year at R [%]"),
+            (100 * pl.col("year_b0") / fleet).alias("rent covers at B0 [%]"),
+            (100 * (pl.col("year_b0") + M * pl.col("rent change [M$]")) / fleet).alias("rent covers at R [%]"),
         )
         .drop("year_b0")
+        .pipe(ordered)
     )
 
 
-def after_dispatch(rows: pl.DataFrame, group: list[str] = GROUP) -> pl.DataFrame:
-    """Table 3, RQ3. Unserved energy and reserve cost once the imbalance
-    realizes, at B0 and at R, the weeks summed. Reserve cost is the pool μ × reserve bought [M$]. Lowest reserve is the
-    tightest hour's [MW]. Shed is over DRAWS draws of trips and the load's own
-    variability [MWh]. A simulated run of the weeks is one draw of each week:
-    shed is summed over the weeks within a draw, then reported as its mean over
-    draws, the mean of the worst 5% of draws, and the worst draw. With every
-    week of the year a draw is a simulated year. Realized welfare is Ŝ with the
-    ORDC's cost replaced by the mean shed at c^shed, which compares constructs
-    [M$]. One trip and two trips are the shed if the thermal unit with the most
-    output and reserve trips, or the two with the most, in the worst hour of
-    the weeks [MW]; welfare under each is realized welfare with that one hour's
-    shed in place of the mean [M$]."""
-
-    def under(k: int, at: str) -> pl.Expr:
-        S, mw = pl.col(f"S_worst_{k}{at}"), pl.col(f"worst_{k}{at}")  # a week's welfare under its own worst hour, and that hour's shed
-        return ((S + fl.VOLL * mw).sum() - fl.VOLL * mw.max()) / M  # the trip happens once, in the worst week
-
-    by_draw = (
-        rows.select(*group, "shed_draws_b0", "shed_draws")
-        .with_columns(pl.int_ranges(pl.col("shed_draws").list.len()).alias("draw"))
-        .explode("shed_draws_b0", "shed_draws", "draw")
-        .group_by(*group, "draw", maintain_order=True)
-        .agg(pl.col("shed_draws_b0").sum(), pl.col("shed_draws").sum())
-    )
+def realized(rows: pl.DataFrame, group: list[str] = GROUP[:2]) -> pl.DataFrame:
+    """Table 2, RQ3. Unserved energy and reserve cost once the imbalance
+    realizes, the weeks summed, one row per strategy: B0, and R under each
+    belief. Reserve cost is the pool μ × reserve bought [M$]. Lowest reserve is
+    the tightest hour's [MW]. Shed is over DRAWS draws of trips and the data
+    center's own variability [MWh]: a simulated run of the weeks is one draw of
+    each week, so shed is summed over the weeks within a draw, then reported as
+    its mean over draws, the mean of the worst 5% of draws, and the worst draw.
+    With every week of the year a draw is a simulated year. One trip and two
+    trips are the shed if the thermal unit with the most output and reserve
+    trips, or the two with the most, in the worst hour of the weeks [MW].
+    Realized welfare is Ŝ with the ORDC's cost replaced by the mean shed at
+    c^shed, which compares constructs [M$]."""
     tail = max(DRAWS // 20, 1)
-    shed = by_draw.group_by(group, maintain_order=True).agg(
-        pl.col("shed_draws_b0").mean().alias("shed, B0"),
-        pl.col("shed_draws").mean().alias("shed, R"),
-        pl.col("shed_draws_b0").top_k(tail).mean().alias("worst 5%, B0"),
-        pl.col("shed_draws").top_k(tail).mean().alias("worst 5%, R"),
-        pl.col("shed_draws_b0").max().alias("worst draw, B0"),
-        pl.col("shed_draws").max().alias("worst draw, R"),
-    )
-    held = rows.group_by(group, maintain_order=True).agg(
-        (pl.col("reserve_cost_b0").sum() / M).alias("reserve cost, B0"),
-        (pl.col("reserve_cost").sum() / M).alias("reserve cost, R"),
-        pl.col("reserve_min_b0").min().alias("lowest reserve, B0"),
-        pl.col("reserve_min").min().alias("lowest reserve, R"),
-        (pl.col("S_realized_b0").sum() / M).alias("realized welfare, B0"),
-        (pl.col("S_realized").sum() / M).alias("realized welfare, R"),
-        pl.col("worst_1_b0").max().alias("one trip, B0"),
-        pl.col("worst_1").max().alias("one trip, R"),
-        pl.col("worst_2_b0").max().alias("two trips, B0"),
-        pl.col("worst_2").max().alias("two trips, R"),
-        under(1, "_b0").alias("welfare under one trip, B0"),
-        under(1, "").alias("welfare under one trip, R"),
-        under(2, "_b0").alias("welfare under two trips, B0"),
-        under(2, "").alias("welfare under two trips, R"),
-    )
-    first = [*group, "reserve cost, B0", "reserve cost, R", "lowest reserve, B0", "lowest reserve, R"]
-    return held.join(shed, on=group, how="left").select(*first, *shed.columns[len(group):], pl.exclude(*first, *shed.columns))
+    parts = []
+    for strategy, at, belief in zip(STRATEGIES, ("_b0", "", ""), ("exogenous", "exogenous", "consistent")):
+        part = rows.filter(pl.col("belief") == belief)
+        if part.height == 0:
+            continue
+        by_draw = (
+            part.select(*group, pl.col(f"shed_draws{at}").alias("shed"))
+            .with_columns(pl.int_ranges(pl.col("shed").list.len()).alias("draw"))
+            .explode("shed", "draw")
+            .group_by(*group, "draw", maintain_order=True)
+            .agg(pl.col("shed").sum())
+        )
+        shed = by_draw.group_by(group, maintain_order=True).agg(
+            pl.col("shed").mean().alias("shed, mean [MWh]"),
+            pl.col("shed").top_k(tail).mean().alias("shed, worst 5% [MWh]"),
+            pl.col("shed").max().alias("shed, worst draw [MWh]"),
+        )
+        held = part.group_by(group, maintain_order=True).agg(
+            (pl.col(f"reserve_cost{at}").sum() / M).alias("reserve cost [M$]"),
+            pl.col(f"reserve_min{at}").min().alias("lowest reserve [MW]"),
+            pl.col(f"worst_1{at}").max().alias("one trip [MW]"),
+            pl.col(f"worst_2{at}").max().alias("two trips [MW]"),
+            (pl.col(f"S_realized{at}").sum() / M).alias("realized welfare [M$]"),
+        )
+        parts.append(
+            held.join(shed, on=group).select(
+                *group, pl.lit(strategy).alias("strategy"), "reserve cost [M$]", "lowest reserve [MW]", *shed.columns[len(group):], "one trip [MW]", "two trips [MW]", "realized welfare [M$]"
+            )
+        )
+    return ordered(pl.concat(parts))
 
 
 # %%
@@ -302,45 +292,43 @@ def after_dispatch(rows: pl.DataFrame, group: list[str] = GROUP) -> pl.DataFrame
 for suffix, some in {"": WEEKS, **({} if set(WEEKS) == set(TIGHT) else {"_tight": TIGHT})}.items():
     part = base.filter(pl.col("start").is_in([weeks[w].start for w in some]))
     span = "the year" if len(some) == len(weeks) else f"weeks {some}"
-    print(f"\nTable 1 (RQ1): the value of flexibility and who gets it, {span} [M$]")
-    save(flexibility(part), f"table_1{suffix}", digits=2)
-    print(f"\nTable 2 (RQ2): generators' rent against the fleet's fixed cost, {span} [M$]")
-    save(rents(part), f"table_2{suffix}", digits=1)
-    print(f"\nTable 3 (RQ3): unserved energy and reserve cost once the imbalance realizes, {span}")
-    save(after_dispatch(part), f"table_3{suffix}", digits=1)
+    print(f"\nTable 1 (RQ1, RQ2): the value of flexibility, who gets it, and what rent covers of the fleet's cost, {span}")
+    save(flexibility(part), f"table_1{suffix}", digits=1)
+    print(f"\nTable 2 (RQ3): unserved energy and reserve cost once the imbalance realizes, {span}")
+    save(realized(part), f"table_2{suffix}", digits=1)
 
 # %%
-# Table 4. How sensitive the answers are to each parameter: the base first,
-# then one row per value, construct and workload, under the exogenous belief;
-# the columns the three tables turn on. Flexibility value and what the tariff
-# loses of it are Table 1's, the rent change is Table 2's, and reserve cost,
-# shed and realized welfare at R are Table 3's.
+# Table 3. How sensitive the answers are to each parameter: the base first,
+# then one row per setting, construct and workload, under the exogenous
+# belief, for the constructs in SENSITIVITY_CONSTRUCTS; the columns the two
+# tables turn on. Flexibility value, what the tariff loses of it and the rent
+# change are Table 1's; reserve cost, shed and realized welfare at R are
+# Table 2's.
+SENSITIVITY_CONSTRUCTS = ("ercot", "pjm")  # n-1 barely responds in any setting
 parts = []
 for k, vs in (("base", (None,)), *SENSITIVITIES.items()):
     for v in vs:
         setting = BASE if v is None else {**BASE, k: v}
-        part = at(rows, setting).filter(pl.col("belief") == "exogenous")
+        part = at(rows, setting).filter((pl.col("belief") == "exogenous") & pl.col("construct").is_in(SENSITIVITY_CONSTRUCTS))
         if part.height == 0:
             continue
         group = ["construct", "workload"]
         one = (
             flexibility(part, group)
-            .join(rents(part, group), on=group)
-            .join(after_dispatch(part, group), on=group)
+            .join(realized(part, group).filter(pl.col("strategy") == "R, exogenous belief"), on=group)
             .select(
-                pl.lit(k).alias("varied"),
-                pl.lit("" if v is None else f"{v:g}").alias("value"),
+                pl.lit("base" if v is None else f"{k} {v:g}").alias("setting"),
                 *group,
-                "flexibility value",
-                "loses [%]",
-                "rent change",
-                "reserve cost, R",
-                "shed, R",
-                "worst 5%, R",
-                "realized welfare, R",
+                "flexibility value [M$]",
+                "tariff loses [%]",
+                "rent change [M$]",
+                "reserve cost [M$]",
+                "shed, mean [MWh]",
+                "shed, worst 5% [MWh]",
+                "realized welfare [M$]",
             )
         )
         parts.append(one)
 if parts:
-    print(f"\nTable 4: how sensitive the answers are to each parameter, weeks {WEEKS}, the exogenous belief")
-    save(pl.concat(parts), "table_4", digits=2)
+    print(f"\nTable 3: how sensitive the answers are to each parameter, weeks {WEEKS}, R under the exogenous belief, {SENSITIVITY_CONSTRUCTS}")
+    save(pl.concat(parts), "table_3", digits=1)
