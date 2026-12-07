@@ -17,7 +17,7 @@ Values marked placeholder are not calibrated. The report's appendix table sets t
 
 ## The reserve construct
 
-- **A construct is a model of the imbalance, a statistic of it, and a penalty price.** ERCOT's curve has this form. PJM posts two prices and does not derive them from a model; the hard requirement is a benchmark that neither market uses alone.
+- **A construct is a model of the imbalance, a risk measure of it, and a penalty price.** ERCOT's curve has this form. PJM posts two prices and does not derive them from a model; the hard requirement is a benchmark that neither market uses alone.
 - **One upward reserve product.** ERCOT buys Reg-Up, Reg-Down, RRS, ECRS and Non-Spin, each with its own curve since December 5, 2025; PJM buys regulation, synchronized, non-synchronized and 30-minute reserve, and its reserve prices add.
 - **Trips enter each model as a contingency, a loss covered as if certain: the largest thermal unit, 400 MW, which is 4% of peak load.** No construct uses trip probabilities.
 - **The ERCOT and PJM constructs both hold the penalty price up to twice the largest unit.** ERCOT's level is a fixed 3,000 MW. PJM's synchronized requirement is 130% of its largest online unit and its primary requirement 150% of that, on its 2025 slides; an earlier deck says 200% for the synchronized one.

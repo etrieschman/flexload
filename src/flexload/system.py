@@ -247,7 +247,7 @@ class Points:
 
 @dataclass(frozen=True)
 class Expectation:
-    """A statistic: the expectation, priced at c^pen. The curve is
+    """A risk measure: the expectation, priced at c^pen. The curve is
     π(z) = c^pen · Pr[error > z]."""
 
     c_pen: float
@@ -255,14 +255,14 @@ class Expectation:
 
 @dataclass(frozen=True)
 class Maximum:
-    """A statistic: the maximum. Reserve must cover the largest error: a
+    """A risk measure: the maximum. Reserve must cover the largest error: a
     requirement, priced at c^shed."""
 
 
 @dataclass(frozen=True)
 class ORDC:
     """A reserve construct: the operator's model of the imbalance,
-    ε_t = contingency_t + error, and the statistic that prices it.
+    ε_t = contingency_t + error, and the risk measure ρ that prices it.
     The contingency is the larger of the level R̲ (``min_contingency``) and the
     largest online unit's output and reserve, each unit weighted by
     ``multiple``: 0 leaves a unit out, 1 covers it, 2 covers it twice."""
@@ -270,7 +270,7 @@ class ORDC:
     min_contingency: float  # R̲, MW
     multiple: np.ndarray  # (U,) the multiple of each unit's output and reserve the requirement covers
     error: Normal | Points
-    statistic: Expectation | Maximum
+    risk_measure: Expectation | Maximum
     name: str = ""
 
 
@@ -283,7 +283,7 @@ def steps(ordc: ORDC, c_shed: float, n: int = 50) -> tuple[np.ndarray, np.ndarra
     the curve's height at its left edge. A normal error is cut into ``n``
     steps evenly spaced in price, so its tail below 1/n of c^pen is priced at
     zero. ``edges`` is (S,), or (S, T) for an error that differs by hour."""
-    error, statistic = ordc.error, ordc.statistic
+    error, risk_measure = ordc.error, ordc.risk_measure
     if isinstance(error, Normal):
         exceed = np.arange(n - 1, 0, -1) / n  # Pr[error > e_s]
         edges = error.m + np.multiply.outer(norm.ppf(1.0 - exceed), error.v)
@@ -292,11 +292,11 @@ def steps(ordc: ORDC, c_shed: float, n: int = 50) -> tuple[np.ndarray, np.ndarra
         edges = np.asarray(error.mw, float)[order]
         exceed = np.maximum(1.0 - np.cumsum(np.asarray(error.probability, float)[order]), 0.0)
     edges = np.maximum(edges, 0.0)  # the top price up to the contingency
-    if isinstance(statistic, Maximum):
+    if isinstance(risk_measure, Maximum):
         if isinstance(error, Normal):
             raise ValueError("the maximum of a normal error is unbounded")
         return edges[-1:], np.array([c_shed])
-    prices = statistic.c_pen * np.concatenate([[1.0], exceed[:-1]])
+    prices = risk_measure.c_pen * np.concatenate([[1.0], exceed[:-1]])
     wide = (np.diff(edges, axis=0) > 0.0).reshape(len(edges) - 1, -1).any(axis=1)  # a step of zero width in every hour says nothing
     keep = np.concatenate([[True], wide])
     return edges[keep], prices[keep]
