@@ -14,8 +14,12 @@
 # | 3 | How sensitive are the answers to each parameter? | setting × construct × workload |
 #
 # RQ4, learning, is `learning.py`, Tables 4 to 6. Every construct runs with
-# today's tariff, tau_0. Tables 1 to 3 sum the weeks in `WEEKS`. Each table
-# fits a portrait page. Rows are cached in `notebooks/tables/rows.parquet`: a row already
+# today's tariff, tau_0. Tables 1 and 2 sum the weeks in `WEEKS` for the
+# exogenous belief and `CONSISTENT_WEEKS` for the consistent one, and show a
+# row only when every week of its span was run; with the year in `WEEKS` they
+# are also written for the four tightest weeks, as `table_1_tight` and
+# `table_2_tight`. Table 3 sums `SENSITIVITY_WEEKS`. Each table fits a
+# portrait page. Rows are cached in `notebooks/tables/rows.parquet`: a row already
 # there is read, not recomputed. Delete that file after the code changes.
 # Tables go to `notebooks/tables` as .csv and as booktabs .tex for `\input`;
 # with `FLEXLOAD_OUT` set (in the environment or in `.env` at the repo root)
@@ -42,12 +46,14 @@ pl.Config.set_tbl_width_chars(1000)
 # Settings.
 T = 168
 TIGHT = (29, 34, 35, 28)  # the four tightest weeks; 29 holds the year's tightest hour
-WEEKS = TIGHT  # the weeks run; tuple(range(52)) is the year, about two seconds per row and week
+WEEKS = tuple(range(52))  # the weeks of the base setting under the exogenous belief: the year, about two seconds per row and week
+CONSISTENT_WEEKS = TIGHT  # the weeks of the base setting under the consistent belief, about a minute per row and week
+SENSITIVITY_WEEKS = TIGHT  # the weeks of each sensitivity, under the exogenous belief
 RESERVE_OFFER = 0.1
 CONSTRUCTS = ("ercot", "pjm", "n-1")  # remove one to drop its runs
 WORKLOADS = ("training", "inference")
 CONTRACTS = {"firm": "mover"}  # the contract and the named type that carries it; add "curtailable": "curtailable" for the curtailable contract
-BELIEFS = {"exogenous": False, "consistent": True}  # the belief and whether it is the consistent one; consistent is about a minute per row and week
+BELIEFS = {"exogenous": False, "consistent": True}  # the belief and whether it is the consistent one
 # The base setting and the sensitivities (report Table 4): alpha is the load's
 # size, margin the reserve margin at the year's tightest hour, scale multiplies
 # the strike and the penalty, chi and psi set them outright, kappa is the
@@ -149,8 +155,12 @@ save(table_0, "table_0", digits=0)
 # The rows: one per setting, construct, workload, contract, belief and week.
 # Each is `fl.summary`: B0, the load's response R under its belief, the
 # planner's B1, settlement, and realized dispatch over DRAWS draws. The base
-# setting runs under every belief; each sensitivity under the exogenous one.
-SETTINGS = [(BASE, belief) for belief in BELIEFS] + [({**BASE, k: v}, "exogenous") for k, vs in SENSITIVITIES.items() for v in vs]
+# setting runs under every belief, over WEEKS or CONSISTENT_WEEKS; each
+# sensitivity under the exogenous one, over SENSITIVITY_WEEKS.
+SETTINGS = [(BASE, belief, CONSISTENT_WEEKS if BELIEFS[belief] else WEEKS) for belief in BELIEFS] + [
+    ({**BASE, k: v}, "exogenous", SENSITIVITY_WEEKS) for k, vs in SENSITIVITIES.items() for v in vs
+]
+ALL_WEEKS = sorted(set(WEEKS) | set(CONSISTENT_WEEKS) | set(SENSITIVITY_WEEKS))
 KEY = ["construct", "workload", "contract", "belief", "start", "alpha", "margin", "scale", "chi", "psi", "kappa", "reserve_offer", "T", "draws"]
 path = tables / "rows.parquet"  # parquet: each row keeps its draws as a list
 cached = pl.read_parquet(path) if path.exists() and not REFRESH else None
@@ -159,19 +169,20 @@ if cached is not None:  # rows written before a setting existed carry it as null
 done = set(cached.select(KEY).iter_rows()) if cached is not None else set()
 new = []
 t0 = time.time()
-for (setting, belief), c, workload, (contract, kind), week in product(SETTINGS, CONSTRUCTS, WORKLOADS, CONTRACTS.items(), WEEKS):
-    weeks_, markets_ = environment(setting["alpha"], setting["margin"])
-    scenario = weeks_[week]
-    tags = {"workload": workload, "contract": contract, "belief": belief, **setting, "reserve_offer": RESERVE_OFFER, "T": T, "draws": DRAWS}
-    key = (c, workload, contract, belief, scenario.start, *(tags[k] for k in KEY[5:]))
-    if key in done:
-        continue
-    theta = fl.named_types(T, workload)[kind]
-    theta = replace(theta, chi=setting["scale"] * theta.chi, psi=setting["scale"] * theta.psi)
-    theta = replace(theta, **{k: setting[k] for k in ("chi", "psi", "kappa") if setting[k] is not None})
-    row = fl.summary(theta, markets_[c], scenario, BELIEFS[belief], draws=DRAWS)
-    new.append({**row, **tags})
-    print(f"{time.time() - t0:5.0f} s\t{c}\t{workload}\t{belief}\t{setting}\tweek {week}", flush=True)
+for (setting, belief, some), c, workload, (contract, kind) in product(SETTINGS, CONSTRUCTS, WORKLOADS, CONTRACTS.items()):
+    for week in some:
+        weeks_, markets_ = environment(setting["alpha"], setting["margin"])
+        scenario = weeks_[week]
+        tags = {"workload": workload, "contract": contract, "belief": belief, **setting, "reserve_offer": RESERVE_OFFER, "T": T, "draws": DRAWS}
+        key = (c, workload, contract, belief, scenario.start, *(tags[k] for k in KEY[5:]))
+        if key in done:
+            continue
+        theta = fl.named_types(T, workload)[kind]
+        theta = replace(theta, chi=setting["scale"] * theta.chi, psi=setting["scale"] * theta.psi)
+        theta = replace(theta, **{k: setting[k] for k in ("chi", "psi", "kappa") if setting[k] is not None})
+        row = fl.summary(theta, markets_[c], scenario, BELIEFS[belief], draws=DRAWS)
+        new.append({**row, **tags})
+        print(f"{time.time() - t0:5.0f} s\t{c}\t{workload}\t{belief}\t{setting}\tweek {week}", flush=True)
 if new:
     cached = pl.concat([x for x in (cached, pl.DataFrame(new)) if x is not None], how="diagonal_relaxed")
     cached.write_parquet(path)
@@ -180,7 +191,7 @@ rows = cached.filter(
     & pl.col("workload").is_in(WORKLOADS)
     & pl.col("contract").is_in(list(CONTRACTS))
     & pl.col("belief").is_in(list(BELIEFS))
-    & pl.col("start").is_in([weeks[w].start for w in WEEKS])
+    & pl.col("start").is_in([weeks[w].start for w in ALL_WEEKS])
     & (pl.col("reserve_offer") == RESERVE_OFFER)
     & (pl.col("T") == T)
     & (pl.col("draws") == DRAWS)
@@ -204,6 +215,14 @@ def ordered(table: pl.DataFrame) -> pl.DataFrame:
 
 
 base = at(rows, BASE)
+
+
+def over(rows: pl.DataFrame, some: tuple, group: list[str] = GROUP) -> pl.DataFrame:
+    """The rows of the weeks ``some``, for the groups that have every one of
+    them: a sum over a span never comes from part of it."""
+    part = rows.filter(pl.col("start").is_in([weeks[w].start for w in some]))
+    full = part.group_by(group).len().filter(pl.col("len") == len(some)).select(group)
+    return part.join(full, on=group)
 print("\nThe consistent price-taker's fixed point: the bid's last change [MW], by week; above the tolerance the map did not settle")
 print(base.filter(pl.col("belief") == "consistent").pivot("start", index=["construct", "workload"], values="last_change"))
 
@@ -288,10 +307,13 @@ def realized(rows: pl.DataFrame, group: list[str] = GROUP[:2]) -> pl.DataFrame:
 
 
 # %%
-# The tables for the weeks run, and for the four tightest weeks when more were run.
+# The tables over WEEKS, and over the four tightest weeks when WEEKS is more.
 for suffix, some in {"": WEEKS, **({} if set(WEEKS) == set(TIGHT) else {"_tight": TIGHT})}.items():
-    part = base.filter(pl.col("start").is_in([weeks[w].start for w in some]))
+    part = over(base, some)
     span = "the year" if len(some) == len(weeks) else f"weeks {some}"
+    if part.height == 0:
+        print(f"\nTables 1 and 2 over {span}: no setting has every week")
+        continue
     print(f"\nTable 1 (RQ1, RQ2): the value of flexibility, who gets it, and what rent covers of the fleet's cost, {span}")
     save(flexibility(part), f"table_1{suffix}", digits=1)
     print(f"\nTable 2 (RQ3): unserved energy and reserve cost once the imbalance realizes, {span}")
@@ -309,7 +331,7 @@ parts = []
 for k, vs in (("base", (None,)), *SENSITIVITIES.items()):
     for v in vs:
         setting = BASE if v is None else {**BASE, k: v}
-        part = at(rows, setting).filter((pl.col("belief") == "exogenous") & pl.col("construct").is_in(SENSITIVITY_CONSTRUCTS))
+        part = over(at(rows, setting).filter((pl.col("belief") == "exogenous") & pl.col("construct").is_in(SENSITIVITY_CONSTRUCTS)), SENSITIVITY_WEEKS, ["construct", "workload"])
         if part.height == 0:
             continue
         group = ["construct", "workload"]
@@ -330,5 +352,5 @@ for k, vs in (("base", (None,)), *SENSITIVITIES.items()):
         )
         parts.append(one)
 if parts:
-    print(f"\nTable 3: how sensitive the answers are to each parameter, weeks {WEEKS}, R under the exogenous belief, {SENSITIVITY_CONSTRUCTS}")
+    print(f"\nTable 3: how sensitive the answers are to each parameter, weeks {SENSITIVITY_WEEKS}, R under the exogenous belief, {SENSITIVITY_CONSTRUCTS}")
     save(pl.concat(parts), "table_3", digits=1)
