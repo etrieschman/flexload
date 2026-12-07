@@ -14,7 +14,7 @@
 # | 2 | RQ3. When the imbalance realizes, how much energy goes unserved under each construct, and at what reserve cost? | construct × workload × strategy (B0, R) |
 # | 3 | How sensitive are the answers to each parameter, and to the data center's belief? | setting × construct × workload |
 #
-# RQ4, learning, is `learning.py`, Tables 4 to 6. Every construct runs with
+# RQ4, learning, is `learning.py`, Tables 4 and 5. Every construct runs with
 # today's tariff. Tables 1 to 3 sum the weeks run. Tables go to
 # `notebooks/tables` as .csv and as booktabs .tex for `\input`; with
 # `FLEXLOAD_OUT` set (in the environment or in `.env` at the repo root) each

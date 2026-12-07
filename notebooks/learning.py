@@ -17,9 +17,8 @@
 #
 # | table | question | rows |
 # |---|---|---|
-# | 4 | Do the learners shed less, and what does the added reserve cost? | workload × operator × weeks |
-# | 5 | Who pays for the added reserve? | workload × operator |
-# | 6 | How much does the first week's estimate depend on the draw? | workload × learner |
+# | 4 | Do the learners shed less, what does the added reserve cost, and who pays it? | workload × operator × weeks × strategy (B0, R) |
+# | 5 | How much does the first week's estimate depend on the draw? | workload × learner |
 #
 # Rows are cached in `notebooks/tables/learning.parquet`: a row already there
 # is read, not recomputed. Delete that file after the code or a prior changes.
@@ -55,9 +54,15 @@ TIGHT = (29, 34, 35, 28)  # the four tightest weeks, as in results.py
 ALPHA, MARGIN, RESERVE_OFFER = 0.1, 0.06, 0.1  # the base setting of results.py
 WORKLOADS = ("training", "inference")
 # The operators: the prior (a, b) on κ², None for the fixed curve. Both priors
-# have mean b / (a − 1) = 0.2². A week adds n/2 = 1,008 to the shape, so the
-# shapes are one week and 52 weeks of observations.
-OPERATORS = {"fixed": None, "learner, one week": (1009.0, 40.32), "learner, one year": (52417.0, 2096.64)}
+# have mean b / (a − 1) = PRIOR_KAPPA²; a week of n observations adds n/2 to
+# the shape, so the shapes weigh the prior as one week and as 52 weeks of them.
+PRIOR_KAPPA = 0.2  # the midpoint of the workloads' κ
+n = T * 12  # observations of z a week
+OPERATORS = {
+    "fixed": None,
+    "learner, one week": (1 + n / 2, n / 2 * PRIOR_KAPPA**2),
+    "learner, one year": (1 + 52 * n / 2, 52 * n / 2 * PRIOR_KAPPA**2),
+}
 SEED = 0  # the path of z the learners meter
 SEEDS = range(20)  # the paths for the spread of the first week's estimate
 DRAWS = 200  # draws of realized dispatch per week
@@ -115,8 +120,9 @@ assert (edges == edges_0[:, None]).all() and np.array_equal(prices, prices_0)
 # R is the exogenous price-taker's bid against that B0, cleared on the curve
 # at the bid. Then realized dispatch over DRAWS draws, and the reserve charge
 # the data center and everyone else pay. z does not depend on dispatch, so one
-# seed gives every operator the same path within a workload.
-KEY = ["operator", "workload", "start", "seed", "draws"]
+# seed gives every operator the same path within a workload. κ̂ is in the key:
+# a learner's row depends on the weeks played before it.
+KEY = ["operator", "workload", "start", "kappa_hat", "seed", "draws"]
 path = tables / "learning.parquet"  # parquet: each row keeps its draws as a list
 cached = pl.read_parquet(path) if path.exists() and not REFRESH else None
 done = set(cached.select(KEY).iter_rows()) if cached is not None else set()
@@ -132,7 +138,7 @@ for (operator, prior), workload in product(OPERATORS.items(), WORKLOADS):
         z = theta.kappa * rng.standard_normal((T, 12))  # what the operator meters this week, η / d
         if prior:
             a, b = a + z.size / 2, b + (z**2).sum() / 2
-        if (operator, workload, scenario.start, SEED, DRAWS) in done:
+        if (operator, workload, scenario.start, kappa_hat, SEED, DRAWS) in done:
             continue
         delta = scenario.delta
         offer = fl.c_sigma(theta, delta)
@@ -168,41 +174,38 @@ print(f"rows: {rows.height} ({len(new)} computed, {rows.height - len(new)} read)
 GROUP = ["workload", "operator"]
 
 # %%
-# Table 4. Unserved energy and reserve cost at B0 and at R, by operator, over
-# the year and over the four tightest weeks. Unserved energy is the mean over
-# simulated years of the weeks' shed [MWh]. Reserve cost is the pool μ ×
-# reserve bought [M$].
-parts = []
-for span, some in {"year": WEEKS, "four tightest": TIGHT}.items():
-    if not set(some) <= set(WEEKS):
-        continue
-    part = rows.filter(pl.col("week").is_in(some))
-    parts.append(
-        part.group_by(GROUP, maintain_order=True)
-        .agg(
-            pl.col("shed_draws_b0").list.mean().sum().alias("unserved, B0"),
-            pl.col("shed_draws").list.mean().sum().alias("unserved, R"),
-            (pl.col("reserve_cost_b0").sum() / M).alias("reserve cost, B0"),
-            (pl.col("reserve_cost").sum() / M).alias("reserve cost, R"),
-        )
-        .select(*GROUP, pl.lit(span).alias("weeks"), pl.exclude(GROUP))
-    )
-print("\nTable 4: unserved energy and reserve cost, by workload and operator; ERCOT, B0 and R under the exogenous belief")
-save(pl.concat(parts).sort("workload", "operator", maintain_order=True), "table_4", digits=1)
-
-# %%
-# Table 5. The reserve charge over the weeks run, at B0 and at R [M$]: what
-# the data center pays and what everyone else pays. The tariff splits the B0 pool
-# by consumption in every hour, so the two sum to the reserve cost at B0 when
-# the data center consumes δ.
-print("\nTable 5: the reserve charge, by workload and operator; ERCOT, B0 and R under the exogenous belief [M$]")
-table_5 = rows.group_by(GROUP, maintain_order=True).agg(
-    (pl.col("charge_b0").sum() / M).alias("data center, B0"),
-    (pl.col("charge").sum() / M).alias("data center, R"),
-    (pl.col("charge_others_b0").sum() / M).alias("others, B0"),
-    (pl.col("charge_others").sum() / M).alias("others, R"),
-)
-save(table_5, "table_5", digits=1)
+# Table 4. By workload and operator, over the year and over the four tightest
+# weeks, the data center at B0 and at R. Reserve cost is the pool μ × reserve
+# bought. The reserve charge is what the data center pays of it and what
+# everyone else pays: the tariff splits the B0 pool by consumption in every
+# hour, so at B0 the two sum to the reserve cost. Shed is over DRAWS draws of
+# trips and the data center's own variability, each draw summed over the weeks,
+# as its mean over draws and the mean of the worst 5%.
+STRATEGIES = {"B0": "_b0", "R": ""}  # the data center at B0, then at R; the suffix of the row's columns
+SPANS = {"year" if len(WEEKS) == len(weeks) else "weeks run": WEEKS, "four tightest": TIGHT}
+out, tail = [], max(DRAWS // 20, 1)
+for (workload, operator), x in rows.group_by(GROUP, maintain_order=True):
+    for span, some in SPANS.items():
+        if not set(some) <= set(WEEKS):
+            continue
+        part = x.filter(pl.col("week").is_in(some))
+        for strategy, at in STRATEGIES.items():
+            shed = np.array(part[f"shed_draws{at}"].to_list()).sum(axis=0)  # (DRAWS,): each draw summed over the weeks
+            out.append(
+                {
+                    "workload": workload,
+                    "operator": operator,
+                    "weeks": span,
+                    "strategy": strategy,
+                    "reserve cost [M$]": part[f"reserve_cost{at}"].sum() / M,
+                    "reserve charge [data center, M$]": part[f"charge{at}"].sum() / M,
+                    "reserve charge [others, M$]": part[f"charge_others{at}"].sum() / M,
+                    "shed in ops. [mean, MWh]": shed.mean(),
+                    "shed in ops. [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
+                }
+            )
+print("\nTable 4: reserve cost, the reserve charge and shed, by workload and operator; ERCOT, B0 and R under the exogenous belief")
+save(pl.DataFrame(out), "table_4", digits=1)
 
 # %%
 # κ̂ by week, for each learner and workload: the estimate the week's curve was
@@ -215,7 +218,7 @@ STYLE = {"learner, one week": "-", "learner, one year": "--"}
 fig, ax = plt.subplots(figsize=(6.5, 3.5))
 for workload, operator in product(WORKLOADS, STYLE):
     line = estimates.filter((pl.col("workload") == workload) & (pl.col("operator") == operator))
-    ax.plot(line["week"], 100 * line["kappa_hat"], color=COLOR[workload], linestyle=STYLE[operator], linewidth=2, label=f"{workload}, {operator}")
+    ax.plot(line["week"], 100 * line["kappa_hat"], color=COLOR[workload], linestyle=STYLE[operator], linewidth=1.2, alpha=0.8, label=f"{workload}, {operator}")
 for workload in WORKLOADS:
     kappa = 100 * fl.WORKLOAD[workload]["kappa"]
     ax.axhline(kappa, color=COLOR[workload], linewidth=0.8, linestyle=":")
@@ -231,9 +234,9 @@ if OUT is not None:
     shutil.copy(figures / "figure_kappa_hat.png", OUT / "figure_kappa_hat.png")
 
 # %%
-# Table 6. The estimate after the first week, over SEEDS paths of z [%]: its
-# mean, its standard deviation, and its range. No dispatch: the update reads z
-# only.
+# Table 5. Each learner's estimate after the first week, κ̂₁, over SEEDS paths
+# of z: its mean, its standard deviation, and its range, beside the workload's
+# κ and the prior's κ̂₀. No dispatch: the update reads z only.
 spread = []
 for workload, (operator, prior) in product(WORKLOADS, OPERATORS.items()):
     if not prior:
@@ -247,13 +250,13 @@ for workload, (operator, prior) in product(WORKLOADS, OPERATORS.items()):
         {
             "workload": workload,
             "operator": operator,
-            "$\\kappa$": 100 * kappa,
-            "prior": 100 * float(np.sqrt(invgamma(prior[0], scale=prior[1]).mean())),
-            "mean": float(np.mean(first)),
-            "sd": float(np.std(first)),
-            "min": float(np.min(first)),
-            "max": float(np.max(first)),
+            r"$\kappa$ [%]": 100 * kappa,
+            r"$\hat\kappa_0$ [%]": 100 * float(np.sqrt(invgamma(prior[0], scale=prior[1]).mean())),
+            r"$\hat\kappa_1$ [mean, %]": float(np.mean(first)),
+            r"$\hat\kappa_1$ [sd, %]": float(np.std(first)),
+            r"$\hat\kappa_1$ [min, %]": float(np.min(first)),
+            r"$\hat\kappa_1$ [max, %]": float(np.max(first)),
         }
     )
-print(f"\nTable 6: each learner's estimate after the first week, by workload, over {len(SEEDS)} paths of z [%]")
-save(pl.DataFrame(spread), "table_6", digits=2)
+print(f"\nTable 5: each learner's estimate after the first week, by workload, over {len(SEEDS)} paths of z")
+save(pl.DataFrame(spread), "table_5", digits=2)
