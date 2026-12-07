@@ -123,7 +123,7 @@ def table(types: dict[str, LoadType], markets: list[Market], scenarios: list[Sce
 def tex(
     table: pl.DataFrame,
     path: str | Path,
-    digits: int = 0,
+    digits: int | dict[str, int] = 0,
     groups: dict[str, list[str]] | None = None,
 ) -> None:
     """Write ``table`` as a booktabs ``tabular`` for ``\\input`` inside a table
@@ -131,8 +131,9 @@ def tex(
     LaTeX's special characters escaped unless the name holds a backslash, in
     which case it is LaTeX and written as given, as is every string cell; a unit in
     brackets at the end of a name, as in ``rent [M$]``, goes on a second
-    header row. Floats get ``digits`` decimals, integers none, both thousands
-    separators; nulls print as --. ``groups`` maps a header that spans several
+    header row. Floats get ``digits`` decimals, one number for every column
+    or a dict by column name with ``"*"`` for the rest; integers get none;
+    both get thousands separators; nulls print as --. ``groups`` maps a header that spans several
     adjacent columns to their names; it adds a first header row with the
     spans."""
 
@@ -141,12 +142,15 @@ def tex(
             return v
         return "".join("\\" + c if c in "$%&#_" else f"${c}$" if c in "<>" else c for c in v)
 
-    def cell(v) -> str:
+    def cell(v, d: int) -> str:
         if v is None or (isinstance(v, float) and np.isnan(v)):
             return "--"
         if isinstance(v, float):
-            return f"{round(v, digits) or 0.0:,.{digits}f}"  # no −0
+            return f"{round(v, d) or 0.0:,.{d}f}"  # no −0
         return f"{v:,d}" if isinstance(v, int) else text(str(v))
+
+    by_column = digits if isinstance(digits, dict) else {"*": digits}
+    decimals = [by_column.get(c, by_column.get("*", 0)) for c in table.columns]
 
     align = "".join("r" if dt.is_numeric() else "l" for dt in table.dtypes)
     names = [c.split(" [")[0] for c in table.columns]
@@ -170,7 +174,7 @@ def tex(
         r"\toprule",
         *header,
         r"\midrule",
-        *(" & ".join(cell(v) for v in row) + r" \\" for row in table.iter_rows()),
+        *(" & ".join(cell(v, d) for v, d in zip(row, decimals)) + r" \\" for row in table.iter_rows()),
         r"\bottomrule",
         r"\end{tabular}",
     ]

@@ -161,7 +161,7 @@ def rows(setting: str, values: dict, belief: str) -> pl.DataFrame:
     or under a workload's name."""
     global cached
     out, t0 = [], time.time()
-    for c, workload, week in product(CONSTRUCTS, WORKLOADS, WEEKS):
+    for workload, c, week in product(WORKLOADS, CONSTRUCTS, WEEKS):
         own = {k: v for k, v in values.items() if k not in WORKLOADS} | values.get(workload, {})
         alpha, margin = own.get("alpha", ALPHA), own.get("margin", MARGIN)
         weeks_, markets_ = environment(alpha, margin)
@@ -184,12 +184,12 @@ def rows(setting: str, values: dict, belief: str) -> pl.DataFrame:
 
 
 # %%
-# Tables 1 and 2: the base setting under every belief. Flexibility value is
-# Ŝ^B1 − Ŝ^B0 and the tariff loses Ŝ^B1 − Ŝ^R of it. The bills are R less B0,
-# the data center's and everyone else's. Rent is what generators earn above
-# fuel and reserve offers; its change is R less B0 over the weeks, and it
-# covers the fleet's fixed cost over the year at B0 (the baseline year, Table
-# 0) and at R (that plus the change over the weeks run).
+# Tables 1 and 2: the base setting under every belief. Flexibility is
+# Ŝ^B1 − Ŝ^B0 and efficiency Ŝ^B1 − Ŝ^R, what the tariff loses of it. ΔΦ(d)
+# and ΔΦ(d°) are the bills at R less at B0, the data center's and everyone
+# else's. Rent is what generators earn above fuel and reserve offers; Δrent is
+# R less B0 over the weeks, and rent at B0 and at R is a share of the fleet's
+# fixed cost over the year: the baseline year's rent (Table 0), plus Δrent at R.
 def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
     """Table 1, RQ1 and RQ2: one row per group, the weeks summed."""
     out = []
@@ -199,13 +199,13 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
         out.append(
             dict(zip(group, keys))
             | {
-                "flexibility value [M$]": value / M,
-                "tariff loses [%]": 100 * lost / value if value > 0.005 * M else None,  # blank where the value rounds to zero
-                "data center's bill [M$]": (x["bill_total"] - x["bill_b0_total"]).sum() / M,
-                "others' bill [M$]": (x["fairness_energy"] + x["fairness_reserve"] + x["fairness_investment"]).sum() / M,
-                "rent change [M$]": change / M,
-                "rent covers at B0 [%]": 100 * year / fleet,
-                "rent covers at R [%]": 100 * (year + change) / fleet,
+                "flexibility [M$]": value / M,
+                "efficiency [%]": 100 * lost / value if value > 0.0005 * M else None,  # blank where the value rounds to zero
+                r"$\Delta\Phi(d)$ [M$]": (x["bill_total"] - x["bill_b0_total"]).sum() / M,
+                r"$\Delta\Phi(d^\circ)$ [M$]": (x["fairness_energy"] + x["fairness_reserve"] + x["fairness_investment"]).sum() / M,
+                r"$\Delta$rent [M$]": change / M,
+                "rent, B0 [% of fixed cost]": 100 * year / fleet,
+                "rent, R [% of fixed cost]": 100 * (year + change) / fleet,
             }
         )
     return pl.DataFrame(out)
@@ -252,28 +252,28 @@ base = pl.concat([rows("base", {}, belief) for belief in BELIEFS], how="diagonal
 span = "the year" if len(WEEKS) == len(weeks) else f"weeks {WEEKS}"
 if "consistent" in BELIEFS:
     print("\nThe consistent price-taker's fixed point: the bid's largest last change over the weeks [MW]; above the tolerance the map did not settle")
-    print(base.filter(pl.col("belief") == "consistent").group_by("construct", "workload", maintain_order=True).agg(pl.col("last_change").max()))
+    print(base.filter(pl.col("belief") == "consistent").group_by("workload", "construct", maintain_order=True).agg(pl.col("last_change").max()))
 print(f"\nTable 1 (RQ1, RQ2): the value of flexibility, who gets it, and what rent covers of the fleet's cost, {span}")
-save(flexibility(base, ["construct", "workload", "belief"]), "table_1", digits=1)
+save(flexibility(base, ["belief", "workload", "construct"]), "table_1", digits={"flexibility [M$]": 3, "*": 1})
 print(f"\nTable 2 (RQ3): unserved energy and reserve cost once the imbalance realizes, {span}")
-save(realized(base, ["construct", "workload"]), "table_2", digits=1)
+save(realized(base, ["workload", "construct"]), "table_2", digits=1)
 
 # %%
 # Table 3: the base and each sensitivity under the exogenous belief, for the
 # constructs in SENSITIVITY_CONSTRUCTS; the columns of Tables 1 and 2 at R.
 if SENSITIVITIES:
-    group = ["setting", "construct", "workload"]
+    group = ["setting", "workload", "construct"]
     part = pl.concat([rows("base", {}, "exogenous")] + [rows(name, values, "exogenous") for name, values in SENSITIVITIES.items()], how="diagonal_relaxed")
     part = part.filter(pl.col("construct").is_in(SENSITIVITY_CONSTRUCTS))
     table_3 = flexibility(part, group).join(realized(part, group).filter(pl.col("strategy") == "R, exogenous belief"), on=group).select(
         *group,
-        "flexibility value [M$]",
-        "tariff loses [%]",
-        "rent change [M$]",
+        "flexibility [M$]",
+        "efficiency [%]",
+        r"$\Delta$rent [M$]",
         "reserve cost [M$]",
         "shed, mean [MWh]",
         "shed, worst 5% [MWh]",
         "realized welfare [M$]",
     )
     print(f"\nTable 3: how sensitive the answers are to each parameter, {span}, R under the exogenous belief, {SENSITIVITY_CONSTRUCTS}")
-    save(table_3, "table_3", digits=1)
+    save(table_3, "table_3", digits={"flexibility [M$]": 3, "*": 1})

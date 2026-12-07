@@ -164,7 +164,7 @@ def test_tex_escapes_latex_characters(tmp_path):
     from flexload.metrics import tex
 
     path = tmp_path / "t.tex"
-    tex(pl.DataFrame({"rent [M$]": [1.5], "loses [%]": [2.0], "a_b": ["x&y"]}), path, digits=1)
+    tex(pl.DataFrame({"rent [M$]": [1.5], "loses [%]": [2.0], "a_b": ["x&y"]}), path, digits={"rent [M$]": 3, "*": 1})
     out = path.read_text()
     assert r"rent & loses & a\_b \\" in out and r"[M\$] & [\%] &  \\" in out and r"x\&y" in out
-    assert "1.5 & 2.0 & x" in out
+    assert "1.500 & 2.0 & x" in out
