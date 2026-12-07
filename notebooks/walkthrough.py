@@ -66,7 +66,8 @@ weeks = fl.windows(T=T, alpha=ALPHA, reserve_margin=RESERVE_MARGIN, reserve_offe
 scenario = weeks[WEEK]
 market = fl.Market(fl.named_ordcs(scenario)[CONSTRUCT])
 market = replace(market, C_inv_year=fl.C_inv(market, weeks))
-theta = fl.named_types(T, WORKLOAD)["mover"]
+types = {w: replace(fl.named_types(T, w)["mover"], name=w) for w in WORKLOADS}  # the data center under each workload
+theta = types[WORKLOAD]
 offer = fl.c_sigma(theta, scenario.delta)
 edges, prices = fl.steps(
     market.ordc, market.c_shed
@@ -135,20 +136,56 @@ print("bill by layer at B0 and at R:")
 print(pl.DataFrame(bills))
 
 # %%
+# The other belief, the consistent price-taker. Bid, clear at the bid, make
+# that dispatch the belief, repeat until the bid stops moving; the data center knows its own
+# share. Harmonic damping averages out the cycle a step merit order can
+# produce.
+print("\nThe consistent price-taker: belief, bid and clearing iterated to a fixed point")
+t0 = time.time()
+dispatch_c, believed, history = fl.fixed_point(theta, market, scenario, b0, max_iter=20, damping=None)
+print(f"rounds [count]:\t{len(history)}")
+print(f"fixed-point time [s]:\t{time.time() - t0:.0f}")
+print(f"last change in the bid [MW]:\t{history[-1]:.2f}")
+S_hat_R = fl.welfare(theta, market, scenario, dispatch)
+S_hat_R_c = fl.welfare(theta, market, scenario, dispatch_c)
+print(f"welfare at R, exogenous belief [$]:\t{S_hat_R:,.0f}")
+print(f"welfare at R, consistent belief [$]:\t{S_hat_R_c:,.0f}")
+
+# %%
 # The imbalance realizes: units trip at their outage rates, net load follows
 # the year's five-minute path, and the data center's consumption varies with
 # sd kappa × d_t. Load is shed where reserve falls short. `outcomes` draws the
 # window DRAWS times and reads the shed, the worst hour under one trip, and
 # realized welfare S, which is S_hat with the ORDC's cost replaced by shed at
-# c^shed.
+# c^shed. One row per workload and strategy: B0, and R under each belief.
+# `at` keeps each dispatch for the figure.
 print(f"\nThe imbalance realizes ({DRAWS} draws)")
-for name, x in (("B0", b0), ("R", dispatch)):
-    out = fl.outcomes(theta, market, scenario, x, DRAWS)
-    mwh = np.array(out["shed_draws"])
-    print(f"{name}: lowest reserve held [MW]:\t{out['reserve_min']:,.0f}")
-    print(f"{name}: shed, mean over draws [MWh]:\t{mwh.mean():,.1f}\tworst draw [MWh]:\t{mwh.max():,.1f}")
-    print(f"{name}: shed in the worst hour if the largest unit trips [MW]:\t{out['worst_1']:,.0f}")
-    print(f"{name}: realized welfare S [M$]:\t{out['S_realized'] / 1e6:,.2f}")
+t0 = time.time()
+at = {}  # (workload, strategy) -> dispatch
+rows = []
+for w in WORKLOADS:
+    th, offer_w = types[w], fl.c_sigma(types[w], scenario.delta)
+    d_w, s_w = fl.best_response(th, scenario, fl.Belief(b0, consistent=False), b0)
+    at[w, "B0"] = b0
+    at[w, "R, exogenous belief"] = market.clear(scenario, d_w, s_w, offer_w)
+    at[w, "R, consistent belief"] = fl.fixed_point(th, market, scenario, b0, max_iter=20, damping=None)[0]
+    for strategy in ("B0", "R, exogenous belief", "R, consistent belief"):
+        out = fl.outcomes(th, market, scenario, at[w, strategy], DRAWS)
+        mwh = np.array(out["shed_draws"])
+        rows.append(
+            {
+                "workload": w,
+                "strategy": strategy,
+                "lowest reserve [MW]": out["reserve_min"],
+                "shed, mean over draws [MWh]": mwh.mean(),
+                "shed, worst draw [MWh]": mwh.max(),
+                "shed if the largest unit trips, worst hour [MW]": out["worst_1"],
+                "S_hat [M$]": fl.welfare(th, market, scenario, at[w, strategy]) / 1e6,
+                "realized welfare S [M$]": out["S_realized"] / 1e6,
+            }
+        )
+print(f"time [s]:\t{time.time() - t0:.0f}")
+print(pl.DataFrame(rows))
 
 # %%
 # Benchmarks. B0 is the dispatch at the preferred profile. B1 is the planner,
@@ -162,30 +199,13 @@ print(f"planner time [s]:\t{time.time() - t0:.1f}")
 row = fl.summary(theta, market, scenario, bid_b1=(d_b1, sigma_b1), draws=DRAWS)
 for k in ("S_hat_B0", "S_hat_B1", "S_hat_R", "efficiency", "value_of_flexibility", "bill_total"):
     print(f"{k} [$]:\t{row[k]:,.0f}")
-
-# %%
-# The consistent price-taker. Bid, clear at the bid, make that dispatch the
-# belief, repeat until the bid stops moving; the data center knows its own
-# share. Harmonic damping averages out the cycle a step merit order can
-# produce.
-print("\nThe consistent price-taker: belief, bid and clearing iterated to a fixed point")
-t0 = time.time()
-dispatch_c, believed, history = fl.fixed_point(theta, market, scenario, b0, max_iter=20, damping=None)
-print(f"rounds [count]:\t{len(history)}")
-print(f"fixed-point time [s]:\t{time.time() - t0:.0f}")
-print(f"last change in the bid [MW]:\t{history[-1]:.2f}")
-S_hat_R = fl.welfare(theta, market, scenario, dispatch)
-S_hat_R_c = fl.welfare(theta, market, scenario, dispatch_c)
-print(f"welfare at R, exogenous belief [$]:\t{S_hat_R:,.0f}")
 print(f"welfare at R, consistent belief [$]:\t{S_hat_R_c:,.0f}")
-print(f"welfare at B1 [$]:\t{row['S_hat_B1']:,.0f}")
 
 # %%
 # The table: belief, bid, clearing, settlement and both benchmarks for each
 # workload under today's tariff, one row per workload.
 print("\nThe table: one row per workload")
 t0 = time.time()
-types = {w: replace(fl.named_types(T, w)["mover"], name=w) for w in WORKLOADS}
 table = fl.table(types, [market], [scenario])
 print(f"table time [s]:\t{time.time() - t0:.0f}")
 print("welfare by workload [$]:")
@@ -202,20 +222,12 @@ out.mkdir(exist_ok=True)
 line = dict(linewidth=1.0, alpha=0.6)
 fig, ax = plt.subplots(2, len(WORKLOADS), figsize=(6 * len(WORKLOADS), 6), sharex=True, sharey="row")
 for col, w in enumerate(WORKLOADS):
-    th = types[w]
-    offer_w = fl.c_sigma(th, scenario.delta)
-    d_w, s_w = fl.best_response(th, scenario, fl.Belief(b0, consistent=False), b0)
-    exogenous = market.clear(scenario, d_w, s_w, offer_w)
-    consistent, _, _ = fl.fixed_point(th, market, scenario, b0, max_iter=20, damping=None)
-    d1_w, _ = fl.planner(th, market, scenario)
-    ax[0, col].plot(b0.lam, label="B0", **line)
-    ax[0, col].plot(exogenous.lam, label="R, exogenous belief", **line)
-    ax[0, col].plot(consistent.lam, label="R, consistent belief", **line)
-    ax[0, col].set_title(f"{w} data center")
-    ax[1, col].plot(scenario.delta, label="B0", **line)
-    ax[1, col].plot(exogenous.d, label="R, exogenous belief", **line)
-    ax[1, col].plot(consistent.d, label="R, consistent belief", **line)
+    d1_w, _ = fl.planner(types[w], market, scenario)
+    for strategy in ("B0", "R, exogenous belief", "R, consistent belief"):
+        ax[0, col].plot(at[w, strategy].lam, label=strategy, **line)
+        ax[1, col].plot(at[w, strategy].d, label=strategy, **line)
     ax[1, col].plot(d1_w, label="B1", **line)
+    ax[0, col].set_title(f"{w} data center")
     ax[1, col].set_xlabel("hour of window")
 ax[0, 0].set_ylabel("energy price [$/MWh]")
 ax[1, 0].set_ylabel("consumption [MW]")
