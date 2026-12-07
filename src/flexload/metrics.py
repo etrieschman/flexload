@@ -128,10 +128,12 @@ def tex(
 ) -> None:
     """Write ``table`` as a booktabs ``tabular`` for ``\\input`` inside a table
     environment the document controls. Column names are the headers, with
-    LaTeX's special characters escaped, as in every string cell; floats get
-    ``digits`` decimals, integers none, both thousands separators; nulls print
-    as --. ``groups`` maps a header that spans several adjacent columns to
-    their names; it adds a first header row with the spans."""
+    LaTeX's special characters escaped, as in every string cell; a unit in
+    brackets at the end of a name, as in ``rent [M$]``, goes on a second
+    header row. Floats get ``digits`` decimals, integers none, both thousands
+    separators; nulls print as --. ``groups`` maps a header that spans several
+    adjacent columns to their names; it adds a first header row with the
+    spans."""
 
     def text(v: str) -> str:
         return "".join("\\" + c if c in "$%&#_" else c for c in v)
@@ -144,7 +146,11 @@ def tex(
         return f"{v:,d}" if isinstance(v, int) else text(str(v))
 
     align = "".join("r" if dt.is_numeric() else "l" for dt in table.dtypes)
-    header = [" & ".join(text(c) for c in table.columns) + r" \\"]
+    names = [c.split(" [")[0] for c in table.columns]
+    units = ["[" + c.split(" [", 1)[1] if " [" in c else "" for c in table.columns]
+    header = [" & ".join(text(c) for c in names) + r" \\"]
+    if any(units):
+        header.append(" & ".join(text(u) for u in units) + r" \\")
     if groups:
         cols, cells, rules = list(table.columns), [""] * table.width, []
         for name, members in groups.items():
