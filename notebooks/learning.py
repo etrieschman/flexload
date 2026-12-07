@@ -17,7 +17,7 @@
 #
 # | table | question | rows |
 # |---|---|---|
-# | 4 | Do the learners shed less, what does the added reserve cost, and who pays it? | workload × operator × weeks × strategy (B0, R) |
+# | 4 | Do the learners shed less, what does the added reserve cost, and who pays it? | workload × operator × strategy (B0, R) |
 # | 5 | How much does the first week's estimate depend on the draw? | workload × learner |
 #
 # Rows are cached in `notebooks/tables/learning.parquet`: a row already there
@@ -52,7 +52,6 @@ pl.Config.set_tbl_width_chars(1000)
 # Settings.
 T = 168
 WEEKS = tuple(range(52))  # played in order; a learner's estimate in a week comes from the weeks before it
-TIGHT = (29, 34, 35, 28)  # the four tightest weeks, as in results.py
 ALPHA, MARGIN, RESERVE_OFFER = 0.1, 0.06, 0.1  # the base setting of results.py
 WORKLOADS = ("training", "inference")
 # The operators: the prior (a, b) on κ², None for the fixed curve. Both priors
@@ -178,37 +177,32 @@ print(f"rows: {rows.height} ({len(new)} computed, {rows.height - len(new)} read)
 GROUP = ["workload", "operator"]
 
 # %%
-# Table 4. By workload and operator, over the year and over the four tightest
-# weeks, the data center at B0 and at R. Reserve cost is the pool μ × reserve
+# Table 4. By workload and operator over the weeks run, the data center at B0
+# and at R. Reserve cost is the pool μ × reserve
 # bought. The reserve charge is what the data center pays of it and what
 # everyone else pays: the tariff splits the B0 pool by consumption in every
 # hour, so at B0 the two sum to the reserve cost. Shed is over DRAWS draws of
 # trips and the data center's own variability, each draw summed over the weeks,
 # as its mean over draws and the mean of the worst 5%.
 STRATEGIES = {"B0": "_b0", "R": ""}  # the data center at B0, then at R; the suffix of the row's columns
-SPANS = {"year" if len(WEEKS) == len(weeks) else "weeks run": WEEKS, "four tightest": TIGHT}
+span = "the year" if len(WEEKS) == len(weeks) else f"weeks {WEEKS}"
 out, tail = [], max(DRAWS // 20, 1)
 for (workload, operator), x in rows.group_by(GROUP, maintain_order=True):
-    for span, some in SPANS.items():
-        if not set(some) <= set(WEEKS):
-            continue
-        part = x.filter(pl.col("week").is_in(some))
-        for strategy, at in STRATEGIES.items():
-            shed = np.array(part[f"shed_draws{at}"].to_list()).sum(axis=0)  # (DRAWS,): each draw summed over the weeks
-            out.append(
-                {
-                    "workload": workload,
-                    "operator": operator,
-                    "weeks": span,
-                    "strategy": strategy,
-                    "reserve cost [M$]": part[f"reserve_cost{at}"].sum() / M,
-                    "reserve charge [data center, M$]": part[f"charge{at}"].sum() / M,
-                    "reserve charge [others, M$]": part[f"charge_others{at}"].sum() / M,
-                    "shed in ops. [mean, MWh]": shed.mean(),
-                    "shed in ops. [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
-                }
-            )
-print("\nTable 4: reserve cost, the reserve charge and shed, by workload and operator; ERCOT, B0 and R under the exogenous belief")
+    for strategy, at in STRATEGIES.items():
+        shed = np.array(x[f"shed_draws{at}"].to_list()).sum(axis=0)  # (DRAWS,): each draw summed over the weeks
+        out.append(
+            {
+                "workload": workload,
+                "operator": operator,
+                "strategy": strategy,
+                "reserve cost [M$]": x[f"reserve_cost{at}"].sum() / M,
+                "reserve charge [data center, M$]": x[f"charge{at}"].sum() / M,
+                "reserve charge [others, M$]": x[f"charge_others{at}"].sum() / M,
+                "shed in ops. [mean, MWh]": shed.mean(),
+                "shed in ops. [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
+            }
+        )
+print(f"\nTable 4: reserve cost, the reserve charge and shed, by workload and operator, {span}; ERCOT, B0 and R under the exogenous belief")
 save(pl.DataFrame(out), "table_4", digits=1)
 
 # %%
