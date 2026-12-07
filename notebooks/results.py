@@ -215,11 +215,12 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
 # hour's. Shed is over DRAWS draws of trips and the data center's own
 # variability: a simulated run of the weeks is one draw of each week, so shed
 # is summed over the weeks within a draw, then reported as its mean over
-# draws, the mean of the worst 5% of draws, and the worst draw. One trip and
-# two trips are the shed if the thermal unit with the most output and reserve
-# trips, or the two with the most, in the worst hour of the weeks. Realized
-# welfare is Ŝ with the ORDC's cost replaced by the mean shed at c^shed.
-STRATEGIES = {"B0": ("_b0", "exogenous"), "R, exogenous belief": ("", "exogenous"), "R, consistent belief": ("", "consistent")}
+# draws, the mean of the worst 5% of draws, and the worst draw. Worst-1 and
+# worst-2 are the shed if the thermal unit with the most output and reserve
+# trips, or the two with the most, in the worst hour of the weeks. Ŝ is
+# expected welfare at dispatch; S is realized welfare, Ŝ with the ORDC's cost
+# replaced by the mean shed at c^shed.
+STRATEGIES = {"B0": ("_b0", "exogenous"), "R, exog.": ("", "exogenous"), "R, cons.": ("", "consistent")}
 
 
 def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
@@ -240,9 +241,10 @@ def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
                     "shed, mean [MWh]": shed.mean(),
                     "shed, worst 5% [MWh]": np.sort(shed)[-tail:].mean(),
                     "shed, worst draw [MWh]": shed.max(),
-                    "one trip [MW]": x[f"worst_1{at}"].max(),
-                    "two trips [MW]": x[f"worst_2{at}"].max(),
-                    "realized welfare [M$]": x[f"S_realized{at}"].sum() / M,
+                    "worst-1 [MW]": x[f"worst_1{at}"].max(),
+                    "worst-2 [MW]": x[f"worst_2{at}"].max(),
+                    r"$\hat S$ [M$]": x["S_hat_B0" if at else "S_hat_R"].sum() / M,
+                    "$S$ [M$]": x[f"S_realized{at}"].sum() / M,
                 }
             )
     return pl.DataFrame(out)
@@ -265,7 +267,7 @@ if SENSITIVITIES:
     group = ["setting", "workload", "construct"]
     part = pl.concat([rows("base", {}, "exogenous")] + [rows(name, values, "exogenous") for name, values in SENSITIVITIES.items()], how="diagonal_relaxed")
     part = part.filter(pl.col("construct").is_in(SENSITIVITY_CONSTRUCTS))
-    table_3 = flexibility(part, group).join(realized(part, group).filter(pl.col("strategy") == "R, exogenous belief"), on=group).select(
+    table_3 = flexibility(part, group).join(realized(part, group).filter(pl.col("strategy") == "R, exog."), on=group).select(
         *group,
         "flexibility [M$]",
         "efficiency [%]",
@@ -273,7 +275,7 @@ if SENSITIVITIES:
         "reserve cost [M$]",
         "shed, mean [MWh]",
         "shed, worst 5% [MWh]",
-        "realized welfare [M$]",
+        "$S$ [M$]",
     )
     print(f"\nTable 3: how sensitive the answers are to each parameter, {span}, R under the exogenous belief, {SENSITIVITY_CONSTRUCTS}")
     save(table_3, "table_3", digits={"flexibility [M$]": 3, "*": 1})
