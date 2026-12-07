@@ -43,7 +43,7 @@ pl.Config.set_tbl_width_chars(1000)
 # Settings.
 T = 168
 TIGHT = (29, 34, 35, 28)  # the four tightest weeks; 29 holds the year's tightest hour
-WEEKS = TIGHT  # the weeks of Tables 1 and 2; tuple(range(52)) is the year
+WEEKS = tuple(range(52))  # the weeks of Tables 1 and 2; TIGHT for a quick look
 SENSITIVITY_WEEKS = TIGHT  # the weeks of Table 3
 CONSTRUCTS = ("ercot", "pjm", "n-1")
 WORKLOADS = ("training", "inference")
