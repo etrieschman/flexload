@@ -67,8 +67,8 @@ SENSITIVITIES = {
         "training": {"psi": 2000.0},
         "inference": {"chi": 3000.0},
     },  # the spot value of compute, Billimoria and Byers 2026, and the penalty whose loss at the band's edge matches it
-    "kappa 0": {"kappa": 0.0},
     "kappa 10%": {"kappa": 0.10},
+    "kappa 20%": {"kappa": 0.20},  # between the workloads' κ, and the learners' prior mean
     "kappa 35%": {"kappa": 0.35},
     "kappa 50%": {"kappa": 0.50},
 }
