@@ -14,7 +14,7 @@
 
 from .load import FIRM, P, WORKLOAD, Belief, LoadType, S_hat, V, best_response, c_sigma, feasible, fixed_point, named_types, payoff, planner, welfare
 from .realized import outcomes, shed, worst
-from .metrics import fairness, respond, settle, summary, table, tex
+from .metrics import fairness, respond, settle, summary, table, terms, tex
 from .system import HOURS_PER_YEAR, VOLL, C_inv, Dispatch, Expectation, Market, Maximum, Normal, ORDC, Points, Scenario, baseline, margin, named_ordcs, rent, reserve, scenario, steps, tighten, windows
 from .tariff import LAYERS, bill, peak_hour, share
 
@@ -22,5 +22,5 @@ __all__ = [
     "Belief", "C_inv", "Dispatch", "Expectation", "FIRM", "HOURS_PER_YEAR", "LAYERS", "LoadType", "Market", "Maximum", "Normal", "ORDC", "P", "Points", "S_hat", "Scenario",
     "V", "VOLL", "WORKLOAD", "baseline", "best_response", "bill", "c_sigma", "fairness", "feasible",
     "fixed_point", "margin", "named_ordcs", "named_types", "outcomes", "payoff", "peak_hour", "planner",
-    "rent", "reserve", "respond", "scenario", "settle", "shed", "share", "steps", "summary", "table", "tex", "tighten", "welfare", "windows", "worst",
+    "rent", "reserve", "respond", "scenario", "settle", "shed", "share", "steps", "summary", "table", "terms", "tex", "tighten", "welfare", "windows", "worst",
 ]

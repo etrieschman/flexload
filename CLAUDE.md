@@ -75,7 +75,7 @@ Write:
 | Ŝ, expected welfare, one formula: the planner's objective and the outcome | `S_hat(theta, market, scenario, d, sigma, g, r, s, C_ordc)`, a cvxpy expression; `welfare(theta, market, scenario, dispatch)` reads it off a dispatch | `load.py` |
 | settlement; fairness = everyone else's bill at R less at B0 | `settle(scenario, dispatch, b0, own)`, `fairness(scenario, responding, b0)` | `metrics.py` |
 | realized dispatch: ε_t = tripped units' output + net-load error + η_t, η_t ~ N(0, (κ dₜ)²); shed is what reserve does not cover | `shed(scenario, dispatch, theta, rng, n) -> (n, T)` MWh; `worst(scenario, dispatch, k)`; `outcomes(theta, market, scenario, dispatch, draws)`: what the dispatch holds, what it sheds, and realized welfare, the report's S; `Scenario.trip` (1/MTTF), `Scenario.error` (T, 12), `Scenario.error_fit` | `realized.py` |
-| R under a belief; the operator's table | `respond(theta, market, scenario, consistent) -> (dispatch, b0, believed, history)`; `summary`: one row with what the tables read: Ŝ at B0, B1, R (`S_hat_B0`, `S_hat_B1`, `S_hat_R`), `value_of_flexibility`, `efficiency`, `bill_total`, `bill_b0_total`, `fairness_*`, `rent_b0`, `rent`; at B0 and at R `reserve_cost`, `reserve_min`, `shed_draws` (results.py sums them over weeks draw by draw: a simulated year is one draw of each week), `worst_1` and `worst_2` (the worst hour's shed if the largest thermal unit trips, or the two largest), `S_realized`, `S_worst_1`, `S_worst_2` (the report's S: Ŝ with C^ORDC replaced by shed at c^shed: the mean over draws, or that one hour's); the fixed point's `iterations` and `last_change`; `table(types, markets, scenarios)` | `metrics.py` |
+| R under a belief; the operator's table | `respond(theta, market, scenario, consistent) -> (dispatch, b0, believed, history)`; `summary`: one row with what the tables read: Ŝ at B0, B1, R (`S_hat_B0`, `S_hat_B1`, `S_hat_R`), `value_of_flexibility`, `efficiency`, `bill_total`, `bill_b0_total`, `bill_other_b0_total`, `fairness_*`, `rent_b0`, `rent`; at B0 and at R the terms of Ŝ (`terms`: `V`, `fuel`, `offers`, `shed_dispatch`, `C_ordc`), `reserve_cost`, `reserve_min`, `shed_draws` (results.py sums them over weeks draw by draw: a simulated year is one draw of each week), `worst_1` and `worst_2` (the worst hour's shed if the largest thermal unit trips, or the two largest), `S_realized`, `S_worst_1`, `S_worst_2` (the report's S: Ŝ with C^ORDC replaced by shed at c^shed: the mean over draws, or that one hour's); the fixed point's `iterations` and `last_change`; `table(types, markets, scenarios)` | `metrics.py` |
 | the operator's rule: max-min / expected welfare s.t. g(ρ) ≤ 0 | not in the code; git 22257a4 has a `choose` | — |
 | the learner (RQ4): κ² ~ Inv-Gamma(a, b), a += n/2, b += Σz²/2, κ̂² = b/(a − 1); the ERCOT curve at the bid, with v replaced in hour t by v_t = sqrt(v² + κ̂² d_t²) | no object in `src`: (a, b) are two floats in the loop, κ̂² is `scipy.stats.invgamma(a, scale=b).mean()`, the curve is `market(kappa_hat, d)`, a `replace` on today's ERCOT `ORDC`. The fixed curve is κ̂ = 0. Every operator bills the fixed curve's investment pool | `notebooks/learning.py` |
 | a load that learns (fourth belief) | not in the code; git 0d47d74 has the last version | — |
@@ -113,16 +113,16 @@ src/flexload/
   tariff.py   peak_hour; share; bill (τ₀)
   load.py     LoadType; WORKLOAD, FIRM, P; named_types; c_sigma; V; feasible; S_hat; welfare; Belief; payoff; best_response; fixed_point; planner
   realized.py shed; worst; outcomes
-  metrics.py  settle; fairness; respond; summary; table; tex
+  metrics.py  settle; fairness; terms; respond; summary; table; tex
 notebooks/walkthrough.py          jupytext cells; the documentation
 notebooks/results.py              the results tables, in cells: settings at the top (weeks, constructs, workloads, beliefs, the base setting and the sensitivities of report Table 4); rows cached in notebooks/tables/rows.parquet, keyed by every setting; writes .csv and .tex to notebooks/tables and copies .tex to FLEXLOAD_OUT (`.env`, gitignored)
 notebooks/learning.py             the learning run (report RQ4), in cells: three operators on the ERCOT construct over the weeks in order, B0 and R under the exogenous belief; rows cached in notebooks/tables/learning.parquet; writes table 4, kappa_hat.csv and figure_kappa_hat.png
 notebooks/tune_reserve_margin.py  the reserve-margin sweep behind the calibration
-tests/        conftest (3-generator, 4-hour scenario); test_system, test_tariff, test_load, test_realized
+tests/        conftest (3-generator, 4-hour scenario); test_system, test_tariff, test_load, test_realized, test_metrics
 docs/         assumptions.md (each assumption and its gap with reality); specifications.md (frozen); catalog/large_load_arrangements.md (designations), catalog/bill_decomposition.md (every ERCOT charge)
 ```
 
-Imports run one way: system ← tariff ← load ← realized ← metrics. 49 tests.
+Imports run one way: system ← tariff ← load ← realized ← metrics. 52 tests.
 
 ## What is built and what is not
 

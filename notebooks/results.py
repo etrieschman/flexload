@@ -13,6 +13,7 @@
 # | 0 | How do the constructs differ before the data center responds? | construct, over the baseline year |
 # | 1 | RQ1. What is the data center's flexibility worth under each construct, and how is that value split between it and other customers? RQ2. How much of the fleet's fixed cost does generators' rent cover, before and after the data center responds? | construct × workload |
 # | 2 | RQ3. When the imbalance realizes, how much energy goes unserved under each construct, and at what reserve cost? | construct × workload × strategy (B0, R) |
+# | 2b | What Ŝ and S are made of, and where they part | construct × workload × strategy (B0, R) |
 # | 3 | How sensitive are the answers to each parameter, and to the data center's belief? | setting × construct × workload |
 #
 # RQ4, learning, is `learning.py`, Table 4. Every construct runs with
@@ -287,6 +288,8 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
             (x["rent"] - x["rent_b0"]).sum(),
         )
         year = rent_year[keys[group.index("construct")]]
+        own = (x["bill_total"] - x["bill_b0_total"]).sum()
+        other = (x["fairness_energy"] + x["fairness_reserve"] + x["fairness_investment"]).sum()
         out.append(
             dict(zip(group, keys))
             | {
@@ -294,14 +297,10 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
                 "efficiency [%]": 100 * lost / value
                 if value > 0.0005 * M
                 else None,  # blank where the value rounds to zero
-                r"$\Delta\Phi(d)$ [M$]": (x["bill_total"] - x["bill_b0_total"]).sum()
-                / M,
-                r"$\Delta\Phi(d^\circ)$ [M$]": (
-                    x["fairness_energy"]
-                    + x["fairness_reserve"]
-                    + x["fairness_investment"]
-                ).sum()
-                / M,
+                r"$\Delta\Phi(d)$ [M$]": own / M,
+                r"$\Delta\Phi(d)$ [% of bill at B0]": 100 * own / x["bill_b0_total"].sum(),
+                r"$\Delta\Phi(d^\circ)$ [M$]": other / M,
+                r"$\Delta\Phi(d^\circ)$ [% of bill at B0]": 100 * other / x["bill_other_b0_total"].sum(),
                 r"$\Delta$rent [M$]": change / M,
                 "rent, B0 [% of fixed cost]": 100 * year / fleet,
                 "rent, R [% of fixed cost]": 100 * (year + change) / fleet,
@@ -310,6 +309,7 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
     return pl.DataFrame(out)
 
 
+# ΔΦ is each party's bill at R less at B0, in M$ and as a share of its bill at B0.
 # Reserve cost is the pool μ × reserve bought. Lowest reserve is the tightest
 # hour's. Shed is over DRAWS draws of trips and the data center's own
 # variability: a simulated run of the weeks is one draw of each week, so shed
@@ -347,13 +347,40 @@ def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
     return pl.DataFrame(out)
 
 
+# Ŝ = V − fuel − reserve offers − shed in dispatch − C^ORDC; S replaces C^ORDC
+# with the mean realized shed at c^shed, so Ŝ − S is the construct's error on
+# its own risk. Reserve offers are what generators are paid at cost, not the
+# pool μ × reserve bought of Table 2.
+def terms(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
+    """Table 2b: the terms of Ŝ and S, one row per group at B0 and at R, the weeks summed."""
+    out = []
+    for keys, x in rows.group_by(group, maintain_order=True):
+        for strategy, at in STRATEGIES.items():
+            shed = np.array(x[f"shed_draws{at}"].to_list()).sum(axis=0).mean()
+            out.append(
+                dict(zip(group, keys))
+                | {
+                    "strategy": strategy,
+                    "$V$ [M$]": x[f"V{at}"].sum() / M,
+                    "fuel [M$]": x[f"fuel{at}"].sum() / M,
+                    "reserve offers [M$]": x[f"offers{at}"].sum() / M,
+                    "shed in dispatch [M$]": x[f"shed_dispatch{at}"].sum() / M,
+                    "$C^{\\rm ORDC}$ [M$]": x[f"C_ordc{at}"].sum() / M,
+                    r"$\hat S$ [M$]": x["S_hat_B0" if at else "S_hat_R"].sum() / M,
+                    "shed in ops. [M$]": fl.VOLL * shed / M,
+                    "$S$ [M$]": x[f"S_realized{at}"].sum() / M,
+                }
+            )
+    return pl.DataFrame(out)
+
+
 base = rows("base", {})
 span = "the year" if len(WEEKS) == len(weeks) else f"weeks {WEEKS}"
 print(
     f"\nTable 1 (RQ1, RQ2): the value of flexibility, who gets it, and what rent covers of the fleet's cost, {span}, R under the {BELIEF} belief"
 )
 save(
-    flexibility(base, ["workload", "construct"]),
+    flexibility(base, ["workload", "construct"]).drop(r"$\Delta$rent [M$]"),
     "table_1",
     digits={"flexibility [M$]": 3, "*": 1},
 )
@@ -361,6 +388,8 @@ print(
     f"\nTable 2 (RQ3): unserved energy and reserve cost once the imbalance realizes, {span}, R under the {BELIEF} belief"
 )
 save(realized(base, ["workload", "construct"]), "table_2", digits=1)
+print(f"\nTable 2b: the terms of Ŝ and S, {span}, R under the {BELIEF} belief")
+save(terms(base, ["workload", "construct"]), "table_2b", digits=1)
 
 # %%
 # Table 3: the base and each sensitivity over SENSITIVITY_WEEKS, for the

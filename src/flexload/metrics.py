@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from .load import Belief, LoadType, best_response, c_sigma, fixed_point, planner, welfare
+from .load import V, Belief, LoadType, best_response, c_sigma, fixed_point, planner, welfare
 from .realized import outcomes
 from .system import Dispatch, Market, Scenario, rent
 from .tariff import LAYERS, bill, peak_hour
@@ -44,6 +44,20 @@ def fairness(scenario: Scenario, responding: Dispatch, b0: Dispatch) -> dict[str
     at_r = settle(scenario, responding, b0, own=False)
     at_b0 = settle(scenario, b0, b0, own=False)
     return {k: at_r[k] - at_b0[k] for k in LAYERS}
+
+
+def terms(theta: LoadType, market: Market, scenario: Scenario, dispatch: Dispatch) -> dict[str, float]:
+    """The terms of Ŝ at a dispatch, in dollars: the load's value V, fuel
+    Σ cᵍ g, the reserve offers Σ cʳ r, the other load shed in dispatch at
+    c^shed, and the ORDC's cost C^ORDC. Ŝ = V − fuel − offers − shed − C^ORDC;
+    S replaces C^ORDC with the realized shed at c^shed."""
+    return {
+        "V": float(V(theta, scenario.delta, dispatch.d, dispatch.sigma).value),
+        "fuel": float(np.sum(scenario.cost_gen[:, None] * dispatch.g)),
+        "offers": float(np.sum(scenario.cost_res[:, None] * dispatch.r)),
+        "shed_dispatch": market.c_shed * float(dispatch.s.sum()),
+        "C_ordc": float(dispatch.C_ordc.sum()),
+    }
 
 
 # ----------------------------------------------------------------------------
@@ -78,10 +92,11 @@ def summary(
 ) -> dict:
     """One row. At dispatch: expected welfare Ŝ at B0, B1 and R; the value of flexibility
     Ŝ^B1 − Ŝ^B0 and what the tariff loses of it, Ŝ^B1 − Ŝ^R; the load's bill at
-    B0 and R; everyone else's bill change by layer (fairness); the fleet's rent
-    at B0 and R; and the fixed point's iterations and last change (None when
-    exogenous). After the imbalance realizes: ``realized.outcomes`` at B0
-    (keys ending ``_b0``) and at R. ``bid_b1`` is the planner's bid
+    B0 and R and everyone else's at B0; everyone else's bill change by layer
+    (fairness); the fleet's rent at B0 and R; and the fixed point's iterations
+    and last change (None when exogenous). At B0 (keys ending ``_b0``) and at
+    R: the ``terms`` of Ŝ, and ``realized.outcomes`` once the imbalance
+    realizes. ``bid_b1`` is the planner's bid
     ``(d_bid, σ_bid)`` if already solved."""
     dispatch, b0, believed, history = respond(theta, market, scenario, consistent)
     d1, s1 = planner(theta, market, scenario) if bid_b1 is None else bid_b1
@@ -90,7 +105,7 @@ def summary(
     S_hat_B0, S_hat_R, S_hat_B1 = (welfare(theta, market, scenario, x) for x in (b0, dispatch, planned))
     realized = {}
     for at, x in (("_b0", b0), ("", dispatch)):
-        realized |= {f"{k}{at}": v for k, v in outcomes(theta, market, scenario, x, draws).items()}
+        realized |= {f"{k}{at}": v for k, v in (terms(theta, market, scenario, x) | outcomes(theta, market, scenario, x, draws)).items()}
     return {
         "type": theta.name,
         "construct": market.ordc.name,
@@ -103,6 +118,7 @@ def summary(
         "efficiency": S_hat_B1 - S_hat_R,
         "bill_total": sum(charges.values()),
         "bill_b0_total": sum(charges_b0.values()),
+        "bill_other_b0_total": sum(settle(scenario, b0, b0, own=False).values()),
         **{f"fairness_{k}": v for k, v in fairness(scenario, dispatch, b0).items()},
         "rent_b0": rent(scenario, b0),
         "rent": rent(scenario, dispatch),
