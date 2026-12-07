@@ -59,7 +59,7 @@ SENSITIVITIES = {
     "scale": (0.5, 2.0),
     "chi": (3000.0,),  # the spot value of compute, Billimoria and Byers 2026
     "psi": (2000.0,),  # the marginal loss at the band's edge, 2 psi beta, at that value
-    "kappa": (0.0, 0.05, 0.10),
+    "kappa": (0.0, 0.10, 0.35, 0.50),
 }
 DRAWS = 200  # draws of realized dispatch per window
 REFRESH = False  # True recomputes every row and the baseline year

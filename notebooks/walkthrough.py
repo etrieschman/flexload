@@ -46,7 +46,9 @@ WEEK = 29  # the window shown: late July, the week with the year's tightest hour
 ALPHA = 0.1  # the data center's size, its share of system load
 RESERVE_MARGIN = 0.06  # spare capacity at the year's tightest hour (the default)
 RESERVE_OFFER = 0.1  # cʳⱼ = RESERVE_OFFER × cᵍⱼ; RTS-GMLC does not give reserve offers
-CONSTRUCT = "ercot"  # "ercot" (a curve), "pjm" (two steps) or "n-1" (a hard requirement)
+CONSTRUCT = (
+    "ercot"  # "ercot" (a curve), "pjm" (two steps) or "n-1" (a hard requirement)
+)
 WORKLOAD = "training"  # or "inference": what the data center runs, which sets (psi, chi, beta, A, kappa)
 WORKLOADS = ("training", "inference")  # both, for the table and the figure
 DRAWS = 200  # draws of the realized imbalance
@@ -62,11 +64,15 @@ print(f"RTS-GMLC git ref:\t{rts.REF[:8]}")
 # workload's (psi, chi, beta, A, kappa). The tariff is today's in every run.
 print("\nThe operator commits to a construct; the window")
 t0 = time.time()
-weeks = fl.windows(T=T, alpha=ALPHA, reserve_margin=RESERVE_MARGIN, reserve_offer=RESERVE_OFFER)
+weeks = fl.windows(
+    T=T, alpha=ALPHA, reserve_margin=RESERVE_MARGIN, reserve_offer=RESERVE_OFFER
+)
 scenario = weeks[WEEK]
 market = fl.Market(fl.named_ordcs(scenario)[CONSTRUCT])
 market = replace(market, C_inv_year=fl.C_inv(market, weeks))
-types = {w: replace(fl.named_types(T, w)["mover"], name=w) for w in WORKLOADS}  # the data center under each workload
+types = {
+    w: replace(fl.named_types(T, w)["mover"], name=w) for w in WORKLOADS
+}  # the data center under each workload
 theta = types[WORKLOAD]
 offer = fl.c_sigma(theta, scenario.delta)
 edges, prices = fl.steps(
@@ -84,8 +90,12 @@ print(f"this window's tightest-hour margin [fraction]:\t{fl.margin(scenario):.3f
 print(f"ex-ante peak hour t* [hour of window]:\t{int(np.argmax(scenario.d_sys))}")
 print(f"annual investment-layer cost C_inv [M$]:\t{market.C_inv_year / 1e6:,.1f}")
 print(f"this window's share of C_inv [M$]:\t{market.C_inv_year * T / 8760 / 1e6:,.2f}")
-print(f"within-hour net-load error, normal fit (m, v) [MW]:\t{scenario.error_fit.m:,.0f}, {scenario.error_fit.v:,.0f}")
-print(f"ORDC first steps (edge above the contingency [MW], price below it [$/MWh]):\n\t{steps[:4]} ...")
+print(
+    f"within-hour net-load error, normal fit (m, v) [MW]:\t{scenario.error_fit.m:,.0f}, {scenario.error_fit.v:,.0f}"
+)
+print(
+    f"ORDC first steps (edge above the contingency [MW], price below it [$/MWh]):\n\t{steps[:4]} ..."
+)
 
 # %%
 # The data center's belief, as an exogenous price-taker: the clearing at the
@@ -105,14 +115,18 @@ print(f"investment layer cost over the window [M$]:\t{b0.C_inv / 1e6:,.2f}")
 # The data center bids. The exogenous price-taker solves its QP taking the B0
 # prices, layer costs and posted rates as given; the result is the bid.
 print("\nThe data center bids (exogenous price-taker)")
-d_bid, sigma_bid = fl.best_response(theta, scenario, fl.Belief(b0, consistent=False), b0)
+d_bid, sigma_bid = fl.best_response(
+    theta, scenario, fl.Belief(b0, consistent=False), b0
+)
 shift = np.abs(d_bid - scenario.delta)
 print(
     f"energy moved away from delta over the window [MWh]:\t{shift.sum():,.0f}",
     f"({shift.sum() / scenario.delta.sum():,.2%})",
 )
 print(f"hours moved most [hour of window]:\t{np.argsort(-shift)[:8]}")
-print(f"largest hour-to-hour swing in the bid [MW]:\t{np.abs(np.diff(d_bid)).max():,.0f} (in delta: {np.abs(np.diff(scenario.delta)).max():,.0f})")
+print(
+    f"largest hour-to-hour swing in the bid [MW]:\t{np.abs(np.diff(d_bid)).max():,.0f} (in delta: {np.abs(np.diff(scenario.delta)).max():,.0f})"
+)
 
 # %%
 # Dispatch clears at the bid: what the data center consumed, the prices, the
@@ -140,9 +154,13 @@ print(pl.DataFrame(bills))
 # that dispatch the belief, repeat until the bid stops moving; the data center knows its own
 # share. Harmonic damping averages out the cycle a step merit order can
 # produce.
-print("\nThe consistent price-taker: belief, bid and clearing iterated to a fixed point")
+print(
+    "\nThe consistent price-taker: belief, bid and clearing iterated to a fixed point"
+)
 t0 = time.time()
-dispatch_c, believed, history = fl.fixed_point(theta, market, scenario, b0, max_iter=20, damping=None)
+dispatch_c, believed, history = fl.fixed_point(
+    theta, market, scenario, b0, max_iter=20, damping=None
+)
 print(f"rounds [count]:\t{len(history)}")
 print(f"fixed-point time [s]:\t{time.time() - t0:.0f}")
 print(f"last change in the bid [MW]:\t{history[-1]:.2f}")
@@ -168,7 +186,9 @@ for w in WORKLOADS:
     d_w, s_w = fl.best_response(th, scenario, fl.Belief(b0, consistent=False), b0)
     at[w, "B0"] = b0
     at[w, "R, exogenous belief"] = market.clear(scenario, d_w, s_w, offer_w)
-    at[w, "R, consistent belief"] = fl.fixed_point(th, market, scenario, b0, max_iter=20, damping=None)[0]
+    at[w, "R, consistent belief"] = fl.fixed_point(
+        th, market, scenario, b0, max_iter=20, damping=None
+    )[0]
     for strategy in ("B0", "R, exogenous belief", "R, consistent belief"):
         out = fl.outcomes(th, market, scenario, at[w, strategy], DRAWS)
         mwh = np.array(out["shed_draws"])
@@ -197,7 +217,14 @@ t0 = time.time()
 d_b1, sigma_b1 = fl.planner(theta, market, scenario)
 print(f"planner time [s]:\t{time.time() - t0:.1f}")
 row = fl.summary(theta, market, scenario, bid_b1=(d_b1, sigma_b1), draws=DRAWS)
-for k in ("S_hat_B0", "S_hat_B1", "S_hat_R", "efficiency", "value_of_flexibility", "bill_total"):
+for k in (
+    "S_hat_B0",
+    "S_hat_B1",
+    "S_hat_R",
+    "efficiency",
+    "value_of_flexibility",
+    "bill_total",
+):
     print(f"{k} [$]:\t{row[k]:,.0f}")
 print(f"welfare at R, consistent belief [$]:\t{S_hat_R_c:,.0f}")
 
@@ -209,7 +236,16 @@ t0 = time.time()
 table = fl.table(types, [market], [scenario])
 print(f"table time [s]:\t{time.time() - t0:.0f}")
 print("welfare by workload [$]:")
-print(table.select(pl.col("type").alias("workload"), "S_hat_B0", "S_hat_B1", "S_hat_R", "efficiency", "value_of_flexibility"))
+print(
+    table.select(
+        pl.col("type").alias("workload"),
+        "S_hat_B0",
+        "S_hat_B1",
+        "S_hat_R",
+        "efficiency",
+        "value_of_flexibility",
+    )
+)
 
 # %%
 # Figure, one column per workload. Top: the energy price at B0 and at R under
@@ -220,7 +256,9 @@ here = Path(__file__).parent if "__file__" in globals() else Path(".")
 out = here / "figures"
 out.mkdir(exist_ok=True)
 line = dict(linewidth=1.0, alpha=0.6)
-fig, ax = plt.subplots(2, len(WORKLOADS), figsize=(6 * len(WORKLOADS), 6), sharex=True, sharey="row")
+fig, ax = plt.subplots(
+    2, len(WORKLOADS), figsize=(6 * len(WORKLOADS), 6), sharex=True, sharey="row"
+)
 for col, w in enumerate(WORKLOADS):
     d1_w, _ = fl.planner(types[w], market, scenario)
     for strategy in ("B0", "R, exogenous belief", "R, consistent belief"):
@@ -231,8 +269,8 @@ for col, w in enumerate(WORKLOADS):
     ax[1, col].set_xlabel("hour of window")
 ax[0, 0].set_ylabel("energy price [$/MWh]")
 ax[1, 0].set_ylabel("consumption [MW]")
-ax[0, 0].legend()
-ax[1, 0].legend()
+ax[0, 1].legend()
+ax[1, 1].legend()
 fig.tight_layout()
 fig.savefig(out / f"walkthrough_week{WEEK}.png", dpi=120)
 print(f"figure saved to:\t{out / f'walkthrough_week{WEEK}.png'}")
