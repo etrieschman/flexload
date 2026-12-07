@@ -130,7 +130,7 @@ else:
                 "top price [$/MWh]": float(prices[0]),
                 "up to [MW]": level,
                 "pays to [MW]": level + float(edges.max()),
-                "rent [M$]": rent / M,
+                "rent [% of fixed cost]": 100 * rent / fleet,
                 r"$\mu_t > \$100$ [hours]": int(sum((b0.mu > 100).sum() for b0 in b0s)),
                 r"$\mu_t > \$1,000$ [hours]": int(sum((b0.mu > 1000).sum() for b0 in b0s)),
                 "reserve held [mean, MW]": float(held),
@@ -141,7 +141,7 @@ else:
     table_0 = pl.DataFrame(rows_0)
 print("\nTable 0: the constructs on the baseline year, the data center at B0")
 save(table_0, "table_0", digits=0)
-rent_year = dict(zip(table_0["construct"], table_0["rent [M$]"] * M))  # the baseline year's rent, by construct
+rent_year = dict(zip(table_0["construct"], table_0["rent [% of fixed cost]"] / 100 * fleet))  # the baseline year's rent, by construct
 
 # %%
 # The rows. Each is `fl.summary` for one construct, workload, belief and week:
@@ -220,14 +220,14 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
 # trips, or the two with the most, in the worst hour of the weeks. Ŝ is
 # expected welfare at dispatch; S is realized welfare, Ŝ with the ORDC's cost
 # replaced by the mean shed at c^shed.
-STRATEGIES = {"B0": ("_b0", "exogenous"), "R, exog.": ("", "exogenous"), "R, cons.": ("", "consistent")}
+STRATEGIES = {"B0": ("_b0", "exogenous"), "exogenous": ("", "exogenous"), "consistent": ("", "consistent")}  # the data center at B0, then at R under each belief
 
 
 def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
-    """Table 2, RQ3: one row per group and strategy, the weeks summed."""
+    """Table 2, RQ3: one row per group at B0 and at R under each belief, the weeks summed."""
     out, tail = [], max(DRAWS // 20, 1)
     for keys, part in rows.group_by(group, maintain_order=True):
-        for strategy, (at, belief) in STRATEGIES.items():
+        for name, (at, belief) in STRATEGIES.items():
             x = part.filter(pl.col("belief") == belief)
             if x.height == 0:
                 continue
@@ -235,12 +235,12 @@ def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
             out.append(
                 dict(zip(group, keys))
                 | {
-                    "strategy": strategy,
+                    "belief": name,
                     "reserve cost [M$]": x[f"reserve_cost{at}"].sum() / M,
-                    "lowest reserve [MW]": x[f"reserve_min{at}"].min(),
-                    "shed [mean, MWh]": shed.mean(),
-                    "shed [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
-                    "shed [worst draw, MWh]": shed.max(),
+                    "reserve held [lowest, MW]": x[f"reserve_min{at}"].min(),
+                    "shed in ops. [mean, MWh]": shed.mean(),
+                    "shed in ops. [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
+                    "shed in ops. [worst, MWh]": shed.max(),
                     "worst-1 [MW]": x[f"worst_1{at}"].max(),
                     "worst-2 [MW]": x[f"worst_2{at}"].max(),
                     r"$\hat S$ [M$]": x["S_hat_B0" if at else "S_hat_R"].sum() / M,
@@ -267,14 +267,14 @@ if SENSITIVITIES:
     group = ["setting", "workload", "construct"]
     part = pl.concat([rows("base", {}, "exogenous")] + [rows(name, values, "exogenous") for name, values in SENSITIVITIES.items()], how="diagonal_relaxed")
     part = part.filter(pl.col("construct").is_in(SENSITIVITY_CONSTRUCTS))
-    table_3 = flexibility(part, group).join(realized(part, group).filter(pl.col("strategy") == "R, exog."), on=group).select(
+    table_3 = flexibility(part, group).join(realized(part, group).filter(pl.col("belief") == "exogenous"), on=group).select(
         *group,
         "flexibility [M$]",
         "efficiency [%]",
         r"$\Delta$rent [M$]",
         "reserve cost [M$]",
-        "shed [mean, MWh]",
-        "shed [worst 5%, MWh]",
+        "shed in ops. [mean, MWh]",
+        "shed in ops. [worst 5%, MWh]",
         "$S$ [M$]",
     )
     print(f"\nTable 3: how sensitive the answers are to each parameter, {span}, R under the exogenous belief, {SENSITIVITY_CONSTRUCTS}")
