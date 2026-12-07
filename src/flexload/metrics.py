@@ -128,7 +128,8 @@ def tex(
 ) -> None:
     """Write ``table`` as a booktabs ``tabular`` for ``\\input`` inside a table
     environment the document controls. Column names are the headers, with
-    LaTeX's special characters escaped, as in every string cell; a unit in
+    LaTeX's special characters escaped unless the name holds a backslash, in
+    which case it is LaTeX and written as given, as is every string cell; a unit in
     brackets at the end of a name, as in ``rent [M$]``, goes on a second
     header row. Floats get ``digits`` decimals, integers none, both thousands
     separators; nulls print as --. ``groups`` maps a header that spans several
@@ -136,7 +137,9 @@ def tex(
     spans."""
 
     def text(v: str) -> str:
-        return "".join("\\" + c if c in "$%&#_" else c for c in v)
+        if "\\" in v:  # written in LaTeX already
+            return v
+        return "".join("\\" + c if c in "$%&#_" else f"${c}$" if c in "<>" else c for c in v)
 
     def cell(v) -> str:
         if v is None or (isinstance(v, float) and np.isnan(v)):
