@@ -44,8 +44,15 @@ TIGHT = (29, 34, 35, 28)  # the four tightest weeks; 29 holds the year's tightes
 WEEKS = TIGHT  # the weeks run; tuple(range(52)) is the year
 CONSTRUCTS = ("ercot", "pjm", "n-1")
 WORKLOADS = ("training", "inference")
-BELIEFS = {"exogenous": False, "consistent": True}  # the consistent one is about a minute per row and week; the exogenous a few seconds
-ALPHA, MARGIN, RESERVE_OFFER = 0.1, 0.06, 0.1  # the data center's size, the reserve margin at the year's tightest hour, cʳ as a share of cᵍ
+BELIEFS = {
+    "exogenous": False,
+    "consistent": True,
+}  # the consistent one is about a minute per row and week; the exogenous a few seconds
+ALPHA, MARGIN, RESERVE_OFFER = (
+    0.1,
+    0.06,
+    0.1,
+)  # the data center's size, the reserve margin at the year's tightest hour, cʳ as a share of cᵍ
 # The sensitivities (report Table 4), each under the exogenous belief: one
 # value changed for both workloads, or one for each. {} runs none.
 SENSITIVITIES = {
@@ -55,7 +62,10 @@ SENSITIVITIES = {
     "size 20%": {"alpha": 0.20},
     "value half": {"training": {"psi": 50.0}, "inference": {"chi": 250.0}},
     "value double": {"training": {"psi": 200.0}, "inference": {"chi": 1000.0}},
-    "value of compute": {"training": {"psi": 2000.0}, "inference": {"chi": 3000.0}},  # the spot value of compute, Billimoria and Byers 2026, and the penalty whose loss at the band's edge matches it
+    "value of compute": {
+        "training": {"psi": 2000.0},
+        "inference": {"chi": 3000.0},
+    },  # the spot value of compute, Billimoria and Byers 2026, and the penalty whose loss at the band's edge matches it
     "kappa 0": {"kappa": 0.0},
     "kappa 10%": {"kappa": 0.10},
     "kappa 35%": {"kappa": 0.35},
@@ -74,7 +84,11 @@ if dotenv.exists():  # KEY=VALUE lines; the environment wins
         if "=" in line and not line.lstrip().startswith("#"):
             k, v = line.split("=", 1)
             os.environ.setdefault(k.strip(), v.strip())
-OUT = Path(os.environ["FLEXLOAD_OUT"]).expanduser() if os.environ.get("FLEXLOAD_OUT") else None
+OUT = (
+    Path(os.environ["FLEXLOAD_OUT"]).expanduser()
+    if os.environ.get("FLEXLOAD_OUT")
+    else None
+)
 
 
 def save(table: pl.DataFrame, name: str, digits: int = 1) -> None:
@@ -97,16 +111,22 @@ environments = {}
 def environment(alpha: float, margin: float) -> tuple[list, dict]:
     if (alpha, margin) not in environments:
         t0 = time.time()
-        weeks = fl.windows(T=T, alpha=alpha, reserve_margin=margin, reserve_offer=RESERVE_OFFER)
+        weeks = fl.windows(
+            T=T, alpha=alpha, reserve_margin=margin, reserve_offer=RESERVE_OFFER
+        )
         markets = {c: fl.Market(fl.named_ordcs(weeks[0])[c]) for c in CONSTRUCTS}
-        markets = {c: replace(mk, C_inv_year=fl.C_inv(mk, weeks)) for c, mk in markets.items()}
+        markets = {
+            c: replace(mk, C_inv_year=fl.C_inv(mk, weeks)) for c, mk in markets.items()
+        }
         environments[(alpha, margin)] = (weeks, markets)
         print(f"environment alpha {alpha} margin {margin} [s]:\t{time.time() - t0:.0f}")
     return environments[(alpha, margin)]
 
 
 weeks, markets = environment(ALPHA, MARGIN)
-fleet = float(np.sum(weeks[0].cost_inv * weeks[0].nameplate))  # the fleet's annual fixed cost
+fleet = float(
+    np.sum(weeks[0].cost_inv * weeks[0].nameplate)
+)  # the fleet's annual fixed cost
 largest = float((weeks[0].units @ (weeks[0].nameplate * ~weeks[0].renewable)).max())
 
 # %%
@@ -122,8 +142,14 @@ else:
         edges, prices = fl.steps(mk.ordc, mk.c_shed)
         level = max(mk.ordc.min_contingency, mk.ordc.multiple.max() * largest)
         b0s = fl.baseline(mk, weeks)
-        rent = sum(fl.rent(w, b0) for w, b0 in zip(weeks, b0s)) * fl.HOURS_PER_YEAR / sum(w.T for w in weeks)
-        held = np.mean([fl.reserve(b0.r, b0.sigma, b0.d, b0.d_firm).value.mean() for b0 in b0s])
+        rent = (
+            sum(fl.rent(w, b0) for w, b0 in zip(weeks, b0s))
+            * fl.HOURS_PER_YEAR
+            / sum(w.T for w in weeks)
+        )
+        held = np.mean(
+            [fl.reserve(b0.r, b0.sigma, b0.d, b0.d_firm).value.mean() for b0 in b0s]
+        )
         rows_0.append(
             {
                 "construct": c,
@@ -132,7 +158,9 @@ else:
                 "pays to [MW]": level + float(edges.max()),
                 "rent [% of fixed cost]": 100 * rent / fleet,
                 r"$\mu_t > \$100$ [hours]": int(sum((b0.mu > 100).sum() for b0 in b0s)),
-                r"$\mu_t > \$1,000$ [hours]": int(sum((b0.mu > 1000).sum() for b0 in b0s)),
+                r"$\mu_t > \$1,000$ [hours]": int(
+                    sum((b0.mu > 1000).sum() for b0 in b0s)
+                ),
                 "reserve held [mean, MW]": float(held),
                 "reserve cost [M$]": sum(float(b0.C_res.sum()) for b0 in b0s) / M,
                 "shed in dispatch [MWh]": sum(float(b0.s.sum()) for b0 in b0s),
@@ -141,7 +169,9 @@ else:
     table_0 = pl.DataFrame(rows_0)
 print("\nTable 0: the constructs on the baseline year, the data center at B0")
 save(table_0, "table_0", digits=0)
-rent_year = dict(zip(table_0["construct"], table_0["rent [% of fixed cost]"] / 100 * fleet))  # the baseline year's rent, by construct
+rent_year = dict(
+    zip(table_0["construct"], table_0["rent [% of fixed cost]"] / 100 * fleet)
+)  # the baseline year's rent, by construct
 
 # %%
 # The rows. Each is `fl.summary` for one construct, workload, belief and week:
@@ -149,7 +179,20 @@ rent_year = dict(zip(table_0["construct"], table_0["rent [% of fixed cost]"] / 1
 # settlement, and realized dispatch over DRAWS draws. The data center is the
 # workload's mover type with a setting's values in place of its own; a row's
 # key is every value that went into it.
-KEY = ["construct", "workload", "belief", "start", "alpha", "margin", "chi", "psi", "kappa", "reserve_offer", "T", "draws"]
+KEY = [
+    "construct",
+    "workload",
+    "belief",
+    "start",
+    "alpha",
+    "margin",
+    "chi",
+    "psi",
+    "kappa",
+    "reserve_offer",
+    "T",
+    "draws",
+]
 path = tables / "rows.parquet"  # parquet: each row keeps its draws as a list
 cached = pl.read_parquet(path) if path.exists() else None
 
@@ -162,23 +205,51 @@ def rows(setting: str, values: dict, belief: str) -> pl.DataFrame:
     global cached
     out, t0 = [], time.time()
     for workload, c, week in product(WORKLOADS, CONSTRUCTS, WEEKS):
-        own = {k: v for k, v in values.items() if k not in WORKLOADS} | values.get(workload, {})
+        own = {k: v for k, v in values.items() if k not in WORKLOADS} | values.get(
+            workload, {}
+        )
         alpha, margin = own.get("alpha", ALPHA), own.get("margin", MARGIN)
         weeks_, markets_ = environment(alpha, margin)
         scenario = weeks_[week]
-        theta = replace(fl.named_types(T, workload)["mover"], **{k: v for k, v in own.items() if k in ("chi", "psi", "kappa")})
-        key = dict(
-            construct=c, workload=workload, belief=belief, start=scenario.start, alpha=alpha, margin=margin,
-            chi=theta.chi, psi=theta.psi, kappa=theta.kappa, reserve_offer=RESERVE_OFFER, T=T, draws=DRAWS,
+        theta = replace(
+            fl.named_types(T, workload)["mover"],
+            **{k: v for k, v in own.items() if k in ("chi", "psi", "kappa")},
         )
-        hit = cached.filter(pl.all_horizontal(pl.col(k) == v for k, v in key.items())) if cached is not None else None
+        key = dict(
+            construct=c,
+            workload=workload,
+            belief=belief,
+            start=scenario.start,
+            alpha=alpha,
+            margin=margin,
+            chi=theta.chi,
+            psi=theta.psi,
+            kappa=theta.kappa,
+            reserve_offer=RESERVE_OFFER,
+            T=T,
+            draws=DRAWS,
+        )
+        hit = (
+            cached.filter(pl.all_horizontal(pl.col(k) == v for k, v in key.items()))
+            if cached is not None
+            else None
+        )
         if hit is not None and hit.height > 0:
             row = hit.row(0, named=True)
         else:
-            row = fl.summary(theta, markets_[c], scenario, BELIEFS[belief], draws=DRAWS) | key
-            cached = pl.concat([x for x in (cached, pl.DataFrame([row])) if x is not None], how="diagonal_relaxed")
+            row = (
+                fl.summary(theta, markets_[c], scenario, BELIEFS[belief], draws=DRAWS)
+                | key
+            )
+            cached = pl.concat(
+                [x for x in (cached, pl.DataFrame([row])) if x is not None],
+                how="diagonal_relaxed",
+            )
             cached.write_parquet(path)
-            print(f"{time.time() - t0:5.0f} s\t{setting}\t{c}\t{workload}\t{belief}\tweek {week}", flush=True)
+            print(
+                f"{time.time() - t0:5.0f} s\t{setting}\t{c}\t{workload}\t{belief}\tweek {week}",
+                flush=True,
+            )
         out.append(row | {"setting": setting})
     return pl.DataFrame(out)
 
@@ -194,15 +265,27 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
     """Table 1, RQ1 and RQ2: one row per group, the weeks summed."""
     out = []
     for keys, x in rows.group_by(group, maintain_order=True):
-        value, lost, change = x["value_of_flexibility"].sum(), x["efficiency"].sum(), (x["rent"] - x["rent_b0"]).sum()
+        value, lost, change = (
+            x["value_of_flexibility"].sum(),
+            x["efficiency"].sum(),
+            (x["rent"] - x["rent_b0"]).sum(),
+        )
         year = rent_year[keys[group.index("construct")]]
         out.append(
             dict(zip(group, keys))
             | {
                 "flexibility [M$]": value / M,
-                "efficiency [%]": 100 * lost / value if value > 0.0005 * M else None,  # blank where the value rounds to zero
-                r"$\Delta\Phi(d)$ [M$]": (x["bill_total"] - x["bill_b0_total"]).sum() / M,
-                r"$\Delta\Phi(d^\circ)$ [M$]": (x["fairness_energy"] + x["fairness_reserve"] + x["fairness_investment"]).sum() / M,
+                "efficiency [%]": 100 * lost / value
+                if value > 0.0005 * M
+                else None,  # blank where the value rounds to zero
+                r"$\Delta\Phi(d)$ [M$]": (x["bill_total"] - x["bill_b0_total"]).sum()
+                / M,
+                r"$\Delta\Phi(d^\circ)$ [M$]": (
+                    x["fairness_energy"]
+                    + x["fairness_reserve"]
+                    + x["fairness_investment"]
+                ).sum()
+                / M,
                 r"$\Delta$rent [M$]": change / M,
                 "rent, B0 [% of fixed cost]": 100 * year / fleet,
                 "rent, R [% of fixed cost]": 100 * (year + change) / fleet,
@@ -215,12 +298,14 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
 # hour's. Shed is over DRAWS draws of trips and the data center's own
 # variability: a simulated run of the weeks is one draw of each week, so shed
 # is summed over the weeks within a draw, then reported as its mean over
-# draws, the mean of the worst 5% of draws, and the worst draw. Worst-1 and
-# worst-2 are the shed if the thermal unit with the most output and reserve
-# trips, or the two with the most, in the worst hour of the weeks. Ŝ is
+# draws, the mean of the worst 5% of draws, and the worst draw. Ŝ is
 # expected welfare at dispatch; S is realized welfare, Ŝ with the ORDC's cost
 # replaced by the mean shed at c^shed.
-STRATEGIES = {"B0": ("_b0", "exogenous"), "exogenous": ("", "exogenous"), "consistent": ("", "consistent")}  # the data center at B0, then at R under each belief
+STRATEGIES = {
+    "B0": ("_b0", "exogenous"),
+    "exogenous": ("", "exogenous"),
+    "consistent": ("", "consistent"),
+}  # the data center at B0, then at R under each belief
 
 
 def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
@@ -231,7 +316,9 @@ def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
             x = part.filter(pl.col("belief") == belief)
             if x.height == 0:
                 continue
-            shed = np.array(x[f"shed_draws{at}"].to_list()).sum(axis=0)  # (DRAWS,): each draw summed over the weeks
+            shed = np.array(x[f"shed_draws{at}"].to_list()).sum(
+                axis=0
+            )  # (DRAWS,): each draw summed over the weeks
             out.append(
                 dict(zip(group, keys))
                 | {
@@ -241,8 +328,6 @@ def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
                     "shed in ops. [mean, MWh]": shed.mean(),
                     "shed in ops. [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
                     "shed in ops. [worst, MWh]": shed.max(),
-                    "worst-1 [MW]": x[f"worst_1{at}"].max(),
-                    "worst-2 [MW]": x[f"worst_2{at}"].max(),
                     r"$\hat S$ [M$]": x["S_hat_B0" if at else "S_hat_R"].sum() / M,
                     "$S$ [M$]": x[f"S_realized{at}"].sum() / M,
                 }
@@ -250,14 +335,30 @@ def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
     return pl.DataFrame(out)
 
 
-base = pl.concat([rows("base", {}, belief) for belief in BELIEFS], how="diagonal_relaxed")  # the fixed point's columns are null under the exogenous belief
+base = pl.concat(
+    [rows("base", {}, belief) for belief in BELIEFS], how="diagonal_relaxed"
+)  # the fixed point's columns are null under the exogenous belief
 span = "the year" if len(WEEKS) == len(weeks) else f"weeks {WEEKS}"
 if "consistent" in BELIEFS:
-    print("\nThe consistent price-taker's fixed point: the bid's largest last change over the weeks [MW]; above the tolerance the map did not settle")
-    print(base.filter(pl.col("belief") == "consistent").group_by("workload", "construct", maintain_order=True).agg(pl.col("last_change").max()))
-print(f"\nTable 1 (RQ1, RQ2): the value of flexibility, who gets it, and what rent covers of the fleet's cost, {span}")
-save(flexibility(base, ["belief", "workload", "construct"]), "table_1", digits={"flexibility [M$]": 3, "*": 1})
-print(f"\nTable 2 (RQ3): unserved energy and reserve cost once the imbalance realizes, {span}")
+    print(
+        "\nThe consistent price-taker's fixed point: the bid's largest last change over the weeks [MW]; above the tolerance the map did not settle"
+    )
+    print(
+        base.filter(pl.col("belief") == "consistent")
+        .group_by("workload", "construct", maintain_order=True)
+        .agg(pl.col("last_change").max())
+    )
+print(
+    f"\nTable 1 (RQ1, RQ2): the value of flexibility, who gets it, and what rent covers of the fleet's cost, {span}"
+)
+save(
+    flexibility(base, ["belief", "workload", "construct"]),
+    "table_1",
+    digits={"flexibility [M$]": 3, "*": 1},
+)
+print(
+    f"\nTable 2 (RQ3): unserved energy and reserve cost once the imbalance realizes, {span}"
+)
 save(realized(base, ["workload", "construct"]), "table_2", digits=1)
 
 # %%
@@ -265,17 +366,29 @@ save(realized(base, ["workload", "construct"]), "table_2", digits=1)
 # constructs in SENSITIVITY_CONSTRUCTS; the columns of Tables 1 and 2 at R.
 if SENSITIVITIES:
     group = ["setting", "workload", "construct"]
-    part = pl.concat([rows("base", {}, "exogenous")] + [rows(name, values, "exogenous") for name, values in SENSITIVITIES.items()], how="diagonal_relaxed")
-    part = part.filter(pl.col("construct").is_in(SENSITIVITY_CONSTRUCTS))
-    table_3 = flexibility(part, group).join(realized(part, group).filter(pl.col("belief") == "exogenous"), on=group).select(
-        *group,
-        "flexibility [M$]",
-        "efficiency [%]",
-        r"$\Delta$rent [M$]",
-        "reserve cost [M$]",
-        "shed in ops. [mean, MWh]",
-        "shed in ops. [worst 5%, MWh]",
-        "$S$ [M$]",
+    part = pl.concat(
+        [rows("base", {}, "exogenous")]
+        + [rows(name, values, "exogenous") for name, values in SENSITIVITIES.items()],
+        how="diagonal_relaxed",
     )
-    print(f"\nTable 3: how sensitive the answers are to each parameter, {span}, R under the exogenous belief, {SENSITIVITY_CONSTRUCTS}")
+    part = part.filter(pl.col("construct").is_in(SENSITIVITY_CONSTRUCTS))
+    table_3 = (
+        flexibility(part, group)
+        .join(realized(part, group).filter(pl.col("belief") == "exogenous"), on=group)
+        .select(
+            *group,
+            "flexibility [M$]",
+            "efficiency [%]",
+            r"$\Delta$rent [M$]",
+            "reserve cost [M$]",
+            "shed in ops. [mean, MWh]",
+            "shed in ops. [worst 5%, MWh]",
+            "$S$ [M$]",
+        )
+    )
+    print(
+        f"\nTable 3: how sensitive the answers are to each parameter, {span}, R under the exogenous belief, {SENSITIVITY_CONSTRUCTS}"
+    )
     save(table_3, "table_3", digits={"flexibility [M$]": 3, "*": 1})
+
+# %%
