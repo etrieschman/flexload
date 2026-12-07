@@ -3,16 +3,16 @@
 #
 # Run cell by cell, or as a script: `uv run python notebooks/results.py`.
 # The settings cell says what is run: the weeks (four or the year), the
-# constructs, the workloads, the beliefs, and the sensitivities. Rows are
+# constructs, the workloads, the belief, and the sensitivities. Rows are
 # cached in `notebooks/tables/rows.parquet`, so a run only computes what the
 # cache does not hold; delete the file after the code changes.
 #
 # | table | question | rows |
 # |---|---|---|
 # | 0 | How do the constructs differ before the data center responds? | construct, over the baseline year |
-# | 1 | RQ1. What is the data center's flexibility worth under each construct, and how is that value split between it and other customers? RQ2. How much of the fleet's fixed cost does generators' rent cover, before and after the data center responds? | construct × workload × belief |
-# | 2 | RQ3. When the imbalance realizes, how much energy goes unserved under each construct, and at what reserve cost? | construct × workload × strategy (B0, R under each belief) |
-# | 3 | How sensitive are the answers to each parameter? | setting × construct × workload |
+# | 1 | RQ1. What is the data center's flexibility worth under each construct, and how is that value split between it and other customers? RQ2. How much of the fleet's fixed cost does generators' rent cover, before and after the data center responds? | construct × workload |
+# | 2 | RQ3. When the imbalance realizes, how much energy goes unserved under each construct, and at what reserve cost? | construct × workload × strategy (B0, R) |
+# | 3 | How sensitive are the answers to each parameter, and to the data center's belief? | setting × construct × workload |
 #
 # RQ4, learning, is `learning.py`, Tables 4 to 6. Every construct runs with
 # today's tariff. Tables 1 to 3 sum the weeks run. Tables go to
@@ -44,18 +44,16 @@ TIGHT = (29, 34, 35, 28)  # the four tightest weeks; 29 holds the year's tightes
 WEEKS = TIGHT  # the weeks run; tuple(range(52)) is the year
 CONSTRUCTS = ("ercot", "pjm", "n-1")
 WORKLOADS = ("training", "inference")
-BELIEFS = {
-    "exogenous": False,
-    "consistent": True,
-}  # the consistent one is about a minute per row and week; the exogenous a few seconds
+BELIEF = "exogenous"  # the data center's belief at R; the consistent one is a sensitivity
 ALPHA, MARGIN, RESERVE_OFFER = (
     0.1,
     0.06,
     0.1,
 )  # the data center's size, the reserve margin at the year's tightest hour, cʳ as a share of cᵍ
-# The sensitivities (report Table 4), each under the exogenous belief: one
-# value changed for both workloads, or one for each. {} runs none.
+# The sensitivities (report Table 4): one value changed for both workloads,
+# or one for each; the belief is a value. {} runs none.
 SENSITIVITIES = {
+    "consistent belief": {"belief": "consistent"},  # about a minute per row and week; the exogenous one a few seconds
     "margin 4%": {"margin": 0.04},
     "margin 10%": {"margin": 0.10},
     "size 5%": {"alpha": 0.05},
@@ -174,8 +172,8 @@ rent_year = dict(
 )  # the baseline year's rent, by construct
 
 # %%
-# The rows. Each is `fl.summary` for one construct, workload, belief and week:
-# B0, the data center's response R under its belief, the planner's B1,
+# The rows. Each is `fl.summary` for one construct, workload and week under a
+# belief: B0, the data center's response R under its belief, the planner's B1,
 # settlement, and realized dispatch over DRAWS draws. The data center is the
 # workload's mover type with a setting's values in place of its own; a row's
 # key is every value that went into it.
@@ -197,17 +195,18 @@ path = tables / "rows.parquet"  # parquet: each row keeps its draws as a list
 cached = pl.read_parquet(path) if path.exists() else None
 
 
-def rows(setting: str, values: dict, belief: str) -> pl.DataFrame:
+def rows(setting: str, values: dict) -> pl.DataFrame:
     """One row per construct, workload and week of WEEKS, for the setting's
-    values under the belief: read from the cache, or computed and added to
-    it. ``values`` holds alpha, margin, chi, psi or kappa, for both workloads
-    or under a workload's name."""
+    values: read from the cache, or computed and added to it. ``values``
+    holds belief, alpha, margin, chi, psi or kappa, for both workloads or
+    under a workload's name."""
     global cached
     out, t0 = [], time.time()
     for workload, c, week in product(WORKLOADS, CONSTRUCTS, WEEKS):
         own = {k: v for k, v in values.items() if k not in WORKLOADS} | values.get(
             workload, {}
         )
+        belief = own.get("belief", BELIEF)
         alpha, margin = own.get("alpha", ALPHA), own.get("margin", MARGIN)
         weeks_, markets_ = environment(alpha, margin)
         scenario = weeks_[week]
@@ -238,7 +237,7 @@ def rows(setting: str, values: dict, belief: str) -> pl.DataFrame:
             row = hit.row(0, named=True)
         else:
             row = (
-                fl.summary(theta, markets_[c], scenario, BELIEFS[belief], draws=DRAWS)
+                fl.summary(theta, markets_[c], scenario, belief == "consistent", draws=DRAWS)
                 | key
             )
             cached = pl.concat(
@@ -255,7 +254,7 @@ def rows(setting: str, values: dict, belief: str) -> pl.DataFrame:
 
 
 # %%
-# Tables 1 and 2: the base setting under every belief. Flexibility is
+# Tables 1 and 2: the base setting. Flexibility is
 # Ŝ^B1 − Ŝ^B0 and efficiency Ŝ^B1 − Ŝ^R, what the tariff loses of it. ΔΦ(d)
 # and ΔΦ(d°) are the bills at R less at B0, the data center's and everyone
 # else's. Rent is what generators earn above fuel and reserve offers; Δrent is
@@ -301,28 +300,21 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
 # draws, the mean of the worst 5% of draws, and the worst draw. Ŝ is
 # expected welfare at dispatch; S is realized welfare, Ŝ with the ORDC's cost
 # replaced by the mean shed at c^shed.
-STRATEGIES = {
-    "B0": ("_b0", "exogenous"),
-    "exogenous": ("", "exogenous"),
-    "consistent": ("", "consistent"),
-}  # the data center at B0, then at R under each belief
+STRATEGIES = {"B0": "_b0", "R": ""}  # the data center at B0, then at R; the suffix of the row's columns
 
 
 def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
-    """Table 2, RQ3: one row per group at B0 and at R under each belief, the weeks summed."""
+    """Table 2, RQ3: one row per group at B0 and at R, the weeks summed."""
     out, tail = [], max(DRAWS // 20, 1)
-    for keys, part in rows.group_by(group, maintain_order=True):
-        for name, (at, belief) in STRATEGIES.items():
-            x = part.filter(pl.col("belief") == belief)
-            if x.height == 0:
-                continue
+    for keys, x in rows.group_by(group, maintain_order=True):
+        for strategy, at in STRATEGIES.items():
             shed = np.array(x[f"shed_draws{at}"].to_list()).sum(
                 axis=0
             )  # (DRAWS,): each draw summed over the weeks
             out.append(
                 dict(zip(group, keys))
                 | {
-                    "belief": name,
+                    "strategy": strategy,
                     "reserve cost [M$]": x[f"reserve_cost{at}"].sum() / M,
                     "reserve held [lowest, MW]": x[f"reserve_min{at}"].min(),
                     "shed in ops. [mean, MWh]": shed.mean(),
@@ -335,46 +327,43 @@ def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
     return pl.DataFrame(out)
 
 
-base = pl.concat(
-    [rows("base", {}, belief) for belief in BELIEFS], how="diagonal_relaxed"
-)  # the fixed point's columns are null under the exogenous belief
+base = rows("base", {})
 span = "the year" if len(WEEKS) == len(weeks) else f"weeks {WEEKS}"
-if "consistent" in BELIEFS:
-    print(
-        "\nThe consistent price-taker's fixed point: the bid's largest last change over the weeks [MW]; above the tolerance the map did not settle"
-    )
-    print(
-        base.filter(pl.col("belief") == "consistent")
-        .group_by("workload", "construct", maintain_order=True)
-        .agg(pl.col("last_change").max())
-    )
 print(
-    f"\nTable 1 (RQ1, RQ2): the value of flexibility, who gets it, and what rent covers of the fleet's cost, {span}"
+    f"\nTable 1 (RQ1, RQ2): the value of flexibility, who gets it, and what rent covers of the fleet's cost, {span}, R under the {BELIEF} belief"
 )
 save(
-    flexibility(base, ["belief", "workload", "construct"]),
+    flexibility(base, ["workload", "construct"]),
     "table_1",
     digits={"flexibility [M$]": 3, "*": 1},
 )
 print(
-    f"\nTable 2 (RQ3): unserved energy and reserve cost once the imbalance realizes, {span}"
+    f"\nTable 2 (RQ3): unserved energy and reserve cost once the imbalance realizes, {span}, R under the {BELIEF} belief"
 )
 save(realized(base, ["workload", "construct"]), "table_2", digits=1)
 
 # %%
-# Table 3: the base and each sensitivity under the exogenous belief, for the
-# constructs in SENSITIVITY_CONSTRUCTS; the columns of Tables 1 and 2 at R.
+# Table 3: the base and each sensitivity, for the constructs in
+# SENSITIVITY_CONSTRUCTS; the columns of Tables 1 and 2 at R.
 if SENSITIVITIES:
     group = ["setting", "workload", "construct"]
     part = pl.concat(
-        [rows("base", {}, "exogenous")]
-        + [rows(name, values, "exogenous") for name, values in SENSITIVITIES.items()],
+        [base] + [rows(name, values) for name, values in SENSITIVITIES.items()],
         how="diagonal_relaxed",
-    )
+    )  # the fixed point's columns are null under the exogenous belief
     part = part.filter(pl.col("construct").is_in(SENSITIVITY_CONSTRUCTS))
+    if (part["belief"] == "consistent").any():
+        print(
+            "\nThe consistent price-taker's fixed point: the bid's largest last change over the weeks [MW]; above the tolerance the map did not settle"
+        )
+        print(
+            part.filter(pl.col("belief") == "consistent")
+            .group_by("workload", "construct", maintain_order=True)
+            .agg(pl.col("last_change").max())
+        )
     table_3 = (
         flexibility(part, group)
-        .join(realized(part, group).filter(pl.col("belief") == "exogenous"), on=group)
+        .join(realized(part, group).filter(pl.col("strategy") == "R"), on=group)
         .select(
             *group,
             "flexibility [M$]",
@@ -387,7 +376,7 @@ if SENSITIVITIES:
         )
     )
     print(
-        f"\nTable 3: how sensitive the answers are to each parameter, {span}, R under the exogenous belief, {SENSITIVITY_CONSTRUCTS}"
+        f"\nTable 3: how sensitive the answers are to each parameter and to the belief, {span}, {SENSITIVITY_CONSTRUCTS}"
     )
     save(table_3, "table_3", digits={"flexibility [M$]": 3, "*": 1})
 
