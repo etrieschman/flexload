@@ -141,7 +141,7 @@ else:
             }
         )
     table_0 = pl.DataFrame(rows)
-print("\nTable 0: the constructs on the baseline year")
+print("\nTable 0: the constructs on the baseline year, the data center at B0 (no response)")
 save(table_0, "table_0", digits=0)
 
 # %%
@@ -309,5 +309,5 @@ for k, vs in (("base", (None,)), *SENSITIVITIES.items()):
         )
         parts.append(one)
 if parts:
-    print(f"\nTable 3: sensitivities, weeks {WEEKS}")
+    print(f"\nTable 3: sensitivities, weeks {WEEKS}, the exogenous belief")
     save(pl.concat(parts), "table_3", digits=2)

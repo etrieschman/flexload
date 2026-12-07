@@ -187,7 +187,7 @@ for span, some in {"year": WEEKS, "four tightest": TIGHT}.items():
         )
         .select(*GROUP, pl.lit(span).alias("weeks"), pl.exclude(GROUP))
     )
-print("\nTable 4: unserved energy and reserve cost, by operator")
+print("\nTable 4: unserved energy and reserve cost, by workload and operator; ERCOT, B0 and R under the exogenous belief")
 save(pl.concat(parts).sort("workload", "operator", maintain_order=True), "table_4", digits=1)
 
 # %%
@@ -195,7 +195,7 @@ save(pl.concat(parts).sort("workload", "operator", maintain_order=True), "table_
 # the data center pays and what everyone else pays. The tariff splits the B0 pool
 # by consumption in every hour, so the two sum to the reserve cost at B0 when
 # the data center consumes δ.
-print("\nTable 5: the reserve charge, by operator [M$]")
+print("\nTable 5: the reserve charge, by workload and operator; ERCOT, B0 and R under the exogenous belief [M$]")
 table_5 = rows.group_by(GROUP, maintain_order=True).agg(
     (pl.col("charge_b0").sum() / M).alias("data center, B0"),
     (pl.col("charge").sum() / M).alias("data center, R"),
@@ -255,5 +255,5 @@ for workload, (operator, prior) in product(WORKLOADS, OPERATORS.items()):
             "max": float(np.max(first)),
         }
     )
-print(f"\nTable 6: the estimate after the first week over {len(SEEDS)} paths [%]")
+print(f"\nTable 6: each learner's estimate after the first week, by workload, over {len(SEEDS)} paths of z [%]")
 save(pl.DataFrame(spread), "table_6", digits=2)

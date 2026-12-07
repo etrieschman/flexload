@@ -52,6 +52,7 @@ CONSTRUCT = (
 WORKLOAD = "training"  # or "inference": what the data center runs, which sets (psi, chi, beta, A, kappa)
 WORKLOADS = ("training", "inference")  # both, for the table and the figure
 DRAWS = 200  # draws of the realized imbalance
+SETTING = f"{CONSTRUCT}, {WORKLOAD} data center"  # what the single-run cells show
 print(f"RTS-GMLC data folder:\t{rts.data_root()}")
 print(f"RTS-GMLC git ref:\t{rts.REF[:8]}")
 
@@ -62,7 +63,7 @@ print(f"RTS-GMLC git ref:\t{rts.REF[:8]}")
 # B0 run over the year (cached). The data center is the paper's: firm, buying
 # all its energy at wholesale, selling no reserve (the `mover` type), with the
 # workload's (psi, chi, beta, A, kappa). The tariff is today's in every run.
-print("\nThe operator commits to a construct; the window")
+print(f"\nThe operator commits: the {CONSTRUCT} construct; week {WEEK}, size {ALPHA:.0%}, margin {RESERVE_MARGIN:.0%}")
 t0 = time.time()
 weeks = fl.windows(
     T=T, alpha=ALPHA, reserve_margin=RESERVE_MARGIN, reserve_offer=RESERVE_OFFER
@@ -100,7 +101,7 @@ print(
 # %%
 # The data center's belief, as an exogenous price-taker: the clearing at the
 # preferred profile with no reserve offered. This dispatch is also B0.
-print("\nThe data center's belief: dispatch at the preferred profile (B0)")
+print(f"\nThe data center's belief, exogenous: dispatch at the preferred profile (B0) under {CONSTRUCT}; the same for both workloads")
 t0 = time.time()
 b0 = market.clear(scenario, scenario.delta, np.zeros(T), offer)
 print(f"clearing time [s]:\t{time.time() - t0:.1f}")
@@ -114,7 +115,7 @@ print(f"investment layer cost over the window [M$]:\t{b0.C_inv / 1e6:,.2f}")
 # %%
 # The data center bids. The exogenous price-taker solves its QP taking the B0
 # prices, layer costs and posted rates as given; the result is the bid.
-print("\nThe data center bids (exogenous price-taker)")
+print(f"\nThe data center bids: {SETTING}, exogenous belief")
 d_bid, sigma_bid = fl.best_response(
     theta, scenario, fl.Belief(b0, consistent=False), b0
 )
@@ -132,7 +133,7 @@ print(
 # Dispatch clears at the bid: what the data center consumed, the prices, the
 # cost of each layer. The gap between the believed energy price and the one at
 # the bid is the belief's error.
-print("\nDispatch clears")
+print(f"\nDispatch clears at the bid: {SETTING}, exogenous belief")
 dispatch = market.clear(scenario, d_bid, sigma_bid, offer)
 print(f"energy bid [MWh]:\t{d_bid.sum():,.0f}")
 print(f"energy served [MWh]:\t{dispatch.d.sum():,.0f}")
@@ -141,12 +142,12 @@ print(f"mean |believed lambda - lambda at the bid| [$/MWh]:\t{price_error:.1f}")
 
 # %%
 # The bill settles at the dispatch, for the data center at B0 and at R.
-print("\nThe bill settles")
+print(f"\nThe bill settles: {SETTING}, at B0 and at R under the exogenous belief")
 bill_b0 = fl.settle(scenario, b0, b0)
 bill_r = fl.settle(scenario, dispatch, b0)
 bills = {"layer": list(bill_b0)}
-bills["B0 [$]"], bills["R [$]"] = list(bill_b0.values()), list(bill_r.values())
-print("bill by layer at B0 and at R:")
+bills["B0 [$]"], bills["R, exogenous belief [$]"] = list(bill_b0.values()), list(bill_r.values())
+print("bill by layer:")
 print(pl.DataFrame(bills))
 
 # %%
@@ -155,7 +156,7 @@ print(pl.DataFrame(bills))
 # share. Harmonic damping averages out the cycle a step merit order can
 # produce.
 print(
-    "\nThe consistent price-taker: belief, bid and clearing iterated to a fixed point"
+    f"\nThe consistent price-taker: belief, bid and clearing iterated to a fixed point; {SETTING}"
 )
 t0 = time.time()
 dispatch_c, believed, history = fl.fixed_point(
@@ -166,8 +167,8 @@ print(f"fixed-point time [s]:\t{time.time() - t0:.0f}")
 print(f"last change in the bid [MW]:\t{history[-1]:.2f}")
 S_hat_R = fl.welfare(theta, market, scenario, dispatch)
 S_hat_R_c = fl.welfare(theta, market, scenario, dispatch_c)
-print(f"welfare at R, exogenous belief [$]:\t{S_hat_R:,.0f}")
-print(f"welfare at R, consistent belief [$]:\t{S_hat_R_c:,.0f}")
+print(f"S_hat at R, exogenous belief [$]:\t{S_hat_R:,.0f}")
+print(f"S_hat at R, consistent belief [$]:\t{S_hat_R_c:,.0f}")
 
 # %%
 # The imbalance realizes: units trip at their outage rates, net load follows
@@ -177,7 +178,7 @@ print(f"welfare at R, consistent belief [$]:\t{S_hat_R_c:,.0f}")
 # realized welfare S, which is S_hat with the ORDC's cost replaced by shed at
 # c^shed. One row per workload and strategy: B0, and R under each belief.
 # `at` keeps each dispatch for the figure.
-print(f"\nThe imbalance realizes ({DRAWS} draws)")
+print(f"\nThe imbalance realizes: {CONSTRUCT}, both workloads, B0 and R under each belief ({DRAWS} draws)")
 t0 = time.time()
 at = {}  # (workload, strategy) -> dispatch
 rows = []
@@ -212,38 +213,48 @@ print(pl.DataFrame(rows))
 # which chooses the bid to maximize welfare. `summary` collects one row:
 # welfare at B0, B1 and R, efficiency (S_hat_B1 - S_hat_R), the value of
 # flexibility (S_hat_B1 - S_hat_B0), the bill.
-print("\nBenchmarks: B0, B1")
+print(f"\nBenchmarks: B0 and B1 against R; {SETTING}")
 t0 = time.time()
 d_b1, sigma_b1 = fl.planner(theta, market, scenario)
 print(f"planner time [s]:\t{time.time() - t0:.1f}")
 row = fl.summary(theta, market, scenario, bid_b1=(d_b1, sigma_b1), draws=DRAWS)
-for k in (
-    "S_hat_B0",
-    "S_hat_B1",
-    "S_hat_R",
-    "efficiency",
-    "value_of_flexibility",
-    "bill_total",
+for k, label in (
+    ("S_hat_B0", "S_hat at B0"),
+    ("S_hat_B1", "S_hat at B1"),
+    ("S_hat_R", "S_hat at R, exogenous belief"),
+    ("value_of_flexibility", "value of flexibility, B1 less B0"),
+    ("efficiency", "lost to the tariff, B1 less R under the exogenous belief"),
+    ("bill_total", "the data center's bill at R, exogenous belief"),
 ):
-    print(f"{k} [$]:\t{row[k]:,.0f}")
-print(f"welfare at R, consistent belief [$]:\t{S_hat_R_c:,.0f}")
+    print(f"{label} [$]:\t{row[k]:,.0f}")
+print(f"S_hat at R, consistent belief [$]:\t{S_hat_R_c:,.0f}")
+print(f"lost to the tariff, B1 less R under the consistent belief [$]:\t{row['S_hat_B1'] - S_hat_R_c:,.0f}")
 
 # %%
-# The table: belief, bid, clearing, settlement and both benchmarks for each
-# workload under today's tariff, one row per workload.
-print("\nThe table: one row per workload")
+# The table: belief, bid, clearing, settlement and both benchmarks under
+# today's tariff, one row per workload and belief; `summary` is the row
+# `results.py` fills over the weeks.
+print(f"\nThe table: one row per workload and belief; {CONSTRUCT}")
 t0 = time.time()
-table = fl.table(types, [market], [scenario])
+table = pl.concat(
+    [
+        fl.table(types, [market], [scenario], consistent=c).with_columns(pl.lit(belief).alias("belief"))
+        for belief, c in (("exogenous", False), ("consistent", True))
+    ],
+    how="diagonal_relaxed",  # the fixed point's columns are null under the exogenous belief
+)
 print(f"table time [s]:\t{time.time() - t0:.0f}")
-print("welfare by workload [$]:")
+print("S_hat at B0, B1 and R, and the two differences [$]:")
 print(
     table.select(
+        "construct",
         pl.col("type").alias("workload"),
+        "belief",
         "S_hat_B0",
         "S_hat_B1",
         "S_hat_R",
-        "efficiency",
         "value_of_flexibility",
+        "efficiency",
     )
 )
 
@@ -265,7 +276,7 @@ for col, w in enumerate(WORKLOADS):
         ax[0, col].plot(at[w, strategy].lam, label=strategy, **line)
         ax[1, col].plot(at[w, strategy].d, label=strategy, **line)
     ax[1, col].plot(d1_w, label="B1", **line)
-    ax[0, col].set_title(f"{w} data center")
+    ax[0, col].set_title(f"{w} data center, {CONSTRUCT}")
     ax[1, col].set_xlabel("hour of window")
 ax[0, 0].set_ylabel("energy price [$/MWh]")
 ax[1, 0].set_ylabel("consumption [MW]")

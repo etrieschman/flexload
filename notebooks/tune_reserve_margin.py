@@ -58,22 +58,32 @@ tables.mkdir(exist_ok=True)
 
 # %%
 # The sweep: the year at each margin, B0 in each market, one row per market and margin.
-print("\nThe fleet's rent against its cost, by margin and market")
+print(
+    "\nThe fleet's rent against its cost, by margin and construct; the data center at B0"
+)
 rows = []
 for margin in MARGINS:
-    weeks = fl.windows(T=T, alpha=ALPHA, reserve_margin=margin, reserve_offer=RESERVE_OFFER)
+    weeks = fl.windows(
+        T=T, alpha=ALPHA, reserve_margin=margin, reserve_offer=RESERVE_OFFER
+    )
     fleet = float(np.sum(weeks[0].cost_inv * weeks[0].nameplate))
     hours = sum(w.T for w in weeks)
     for m in MARKETS:
         t0 = time.time()
-        mk = fl.Market(fl.named_ordcs(weeks[0])[m])  # the pool is what this notebook computes
+        mk = fl.Market(
+            fl.named_ordcs(weeks[0])[m]
+        )  # the pool is what this notebook computes
         rent = shed = 0.0
         scarce = {"year": 0, "week": 0}
         above = {100: 0, 1000: 0}  # hours with the reserve price above $100 and $1,000
         for i, (w, b0) in enumerate(zip(weeks, fl.baseline(mk, weeks))):
-            rent += fleet_rent(w, b0)  # the fleet's profit: revenue above fuel and reserve offers
+            rent += fleet_rent(
+                w, b0
+            )  # the fleet's profit: revenue above fuel and reserve offers
             shed += float(b0.s.sum())
-            hot = int((b0.mu > w.cost_res.max() + 1e-6).sum())  # the reserve price is above every reserve offer
+            hot = int(
+                (b0.mu > w.cost_res.max() + 1e-6).sum()
+            )  # the reserve price is above every reserve offer
             scarce["year"] += hot
             scarce["week"] += hot if i == WEEK else 0
             for level in above:
@@ -103,11 +113,21 @@ table.write_csv(tables / "tune_reserve_margin.csv")
 fig, ax = plt.subplots(figsize=(6, 3.5))
 for m, color in zip(MARKETS, ("#BF5700", "#1F4E79", "#703078")):
     t = table.filter(pl.col("market") == m).sort("margin")
-    ax.plot(t["margin"] * 100, t["rent [M$]"], marker="o", color=color, label=f"{m.upper()} rent")
-ax.axhline(table["fleet cost [M$]"][0], color="k", lw=1, ls="--", label="fleet investment cost")
+    ax.plot(
+        t["margin"] * 100,
+        t["rent [M$]"],
+        marker="o",
+        color=color,
+        label=f"{m.upper()} rent",
+    )
+ax.axhline(
+    table["fleet cost [M$]"][0], color="k", lw=1, ls="--", label="fleet investment cost"
+)
 ax.set_xlabel("reserve margin at the year's tightest hour [%]")
 ax.set_ylabel("the year under B0 [M$]")
 ax.legend(frameon=False)
 fig.tight_layout()
 fig.savefig(figures / "tune_reserve_margin.png", dpi=150)
 print(f"saved:\t{figures / 'tune_reserve_margin.png'}")
+
+# %%
