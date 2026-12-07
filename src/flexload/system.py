@@ -308,25 +308,26 @@ def named_ordcs(scenario: Scenario) -> dict[str, ORDC]:
     ``ercot``: R̲ at twice the largest thermal unit's nameplate; the normal
     fit to the error with its mean shifted up by half its standard deviation;
     the expectation at VOLL less the highest fuel cost.
-    ``pjm``: twice the largest online thermal unit, at least twice the largest
-    unit's nameplate; PJM's second step as an error (zero, or the extended
-    requirement with probability 300/850); the expectation at the $850 penalty.
-    ``n-1``: the largest online thermal unit, at least the largest unit's
-    nameplate, no error, the maximum: a hard requirement.
-    The floors hold the requirement in hours when renewables serve all load
-    and every thermal unit is off, where the largest online unit is zero."""
-    thermal = (scenario.units @ ~scenario.renewable > 0).astype(float)
+    ``pjm``: twice the largest thermal unit's nameplate; PJM's second step as
+    an error (zero, or the extended requirement with probability 300/850); the
+    expectation at the $850 penalty.
+    ``n-1``: the largest thermal unit's nameplate, no error, the maximum: a
+    hard requirement.
+    Every contingency is a nameplate, not the largest online unit: dispatch
+    turns every thermal unit off when renewables serve all load, and practice
+    keeps the largest unit, the nuclear plant, online."""
+    no_unit = np.zeros(scenario.units.shape[0])
     largest = float((scenario.units @ (scenario.nameplate * ~scenario.renewable)).max())
     m, v = scenario.error_fit.m, scenario.error_fit.v
     second = PJM_SECOND_STEP / PJM_PENALTY
     extended = Points(np.array([0.0, PJM_EXTENDED * largest]), np.array([1.0 - second, second]))
     return {
         "ercot": ORDC(
-            CONTINGENCY_MULTIPLE * largest, np.zeros(thermal.size), Normal(m + ERCOT_SHIFT * v, v),
+            CONTINGENCY_MULTIPLE * largest, no_unit, Normal(m + ERCOT_SHIFT * v, v),
             Expectation(VOLL - float(scenario.cost_gen.max())), "ercot",
         ),
-        "pjm": ORDC(CONTINGENCY_MULTIPLE * largest, CONTINGENCY_MULTIPLE * thermal, extended, Expectation(PJM_PENALTY), "pjm"),
-        "n-1": ORDC(largest, thermal, Points(np.zeros(1), np.ones(1)), Maximum(), "n-1"),
+        "pjm": ORDC(CONTINGENCY_MULTIPLE * largest, no_unit, extended, Expectation(PJM_PENALTY), "pjm"),
+        "n-1": ORDC(largest, no_unit, Points(np.zeros(1), np.ones(1)), Maximum(), "n-1"),
     }
 
 
