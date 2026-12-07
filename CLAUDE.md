@@ -7,33 +7,31 @@ per object, one function per equation, nothing else.
 
 ## To do
 
-State on 2026-11-18. The paper now compares three reserve constructs under one tariff, with a firm data center; the curtailable contract and the reserve-selling types stay in the code and out of the paper.
+State on 2026-12-07. The paper compares three reserve constructs under one tariff, with a firm data center; the curtailable contract and the reserve-selling types stay in the code and out of the paper.
 
-Confirmed bugs, from the audit (`docs/2026-11-11_audit.md`, findings 1 to 3):
+Open from the audit (`docs/2026-11-11_audit.md`; findings 2 and 3 were fixed on 2026-11-24, in the code and in the report):
 
 1. Dispatch never curtails a curtailable load. In a shortage, cutting 1 MW frees 1 MW for other load (saves c^shed) and loses 1 MW of headroom, which is reserve priced at the top of the curve (about c^shed), so the cut and the shed tie, and any positive price on the cut loses the tie (tried 2026-11-24: c^shed − $1 changes nothing). A price of zero curtails whenever fuel is saved, every hour. The fix is a decision: either headroom is not reserve and a cut is priced just below c^shed, or a cut is not a dispatch action and the headroom is deployed only after dispatch, in `shed`. Off the paper's path while the contract is out of it.
-2. Fixed 2026-11-24: c^σ = p(χ + 2ψβ), ∂V/∂d at the band's edge times p. No results change: no run sells reserve.
-3. Fixed 2026-11-24: C^energy_t = λ_t (d^sys_t − s_t), load served. No results change at the calibrated margin, where no hour sheds in dispatch; the report's formula (§3 Tariff) still reads λ_t d^sys_t.
 
 Decide:
 
-4. Which belief is the base. `results.py` runs both (`BELIEFS`); Table 1 has one row per belief and its last column is the fixed point's last change, which says whether the consistent one settled. Pick from the tables.
-5. The values: χ, ψ, β and κ by workload (κ is 0.25 for training and 0.15 for inference), the fleet's fixed costs, reserve offers. The report's Table 4 lists the sensitivities; only κ has been run.
+2. Which belief is the base. `results.py` runs both (`BELIEFS`); Table 1 has one row per belief and its last column is the fixed point's last change, which says whether the consistent one settled. Pick from the tables.
+3. The values: χ, ψ, β and κ by workload (κ is 0.25 for training and 0.15 for inference), the fleet's fixed costs, reserve offers. The report's Table 4 lists the sensitivities; the margin, α, the scale and κ have run on the four tight weeks, χ = 3,000 and ψ = 2,000 have not.
 Build:
 
-6. Learning, built 2026-12-06 as `notebooks/learning.py`: an operator on the ERCOT construct that learns κ, against the fixed curve. The curve is built at each hour's bid: `Normal` takes (T,) vectors and `steps` returns (S, T) edges. The 52-week run is about five minutes and has not been run.
-7. Nature's draw of the workload. What the operator believes about η is the learner's κ̂.
-8. The 52-week run (`WEEKS = tuple(range(52))` in `results.py`, about ten minutes), the sensitivities, and the figures.
+4. Learning, built 2026-12-06 as `notebooks/learning.py`: an operator on the ERCOT construct that learns κ, against the fixed curve. The curve is built at each hour's bid: `Normal` takes (T,) vectors and `steps` returns (S, T) edges. The 52-week run is about five minutes and has not been run.
+5. Nature's draw of the workload. What the operator believes about η is the learner's κ̂.
+6. The 52-week run (`WEEKS = tuple(range(52))` in `results.py`, about ten minutes), the sensitivities, and the figures.
 
 Clean, done on 2026-11-24 (finding numbers in brackets): σ and d always Variables in `clear` and `planner` [14, 15]; the summary columns no table reads [16]; one B0 loop, `baseline` [19]; the emergency type, `P["high"]`, `Tariff.credit` and `Marginal.ex_ante` [29]; WORKLOAD as keyword rows, one `FIRM` [31]; `ORDC.multiple` [32]; `Market.C_inv_year` [33]; `Scenario.renewable` as a field [5]; the `C_inv` cache key hashes system.py [7]; `scenario()` defaults to no tightening [8]; `results.py`'s key carries every setting [9]; scipy declared [40]; the calibration numbers live in the tune notebook [37].
 
 Clean, 2026-12-06: docstrings say what the code does, with no dates, history or to-do pointers; `fit`, `_year`, `_value`, `_dual` and `alignment_summary` removed (each had one caller or none). The tariff module collapsed to τ₀: one `bill` function, no `tariff` argument anywhere; the charge forms, the exemption, alignment and recovery are in git 7950517.
 
-9. Left of the audit: the test for a shortage that curtails waits on to-do 1 [39]; the sensitivity table reruns dispatch for κ, which only enters step 4.
+7. Left of the audit: the test for a shortage that curtails waits on to-do 1 [39]; the sensitivity table reruns dispatch for κ, which only enters step 4. `notebooks/tables/rows.parquet` predates the 2026-12-06 code: set `REFRESH = True` once before the final tables.
 
 Write:
 
-10. Results, Learning, Discussion and the findings in the introduction. The literature review: the reading notes are `\todo{}` lines in the report's Current practice and Literature sections.
+8. Results, Learning, Discussion and the findings in the introduction. The literature review: the reading notes are `\todo{}` lines in the report's Current practice and Literature sections.
 
 ## Working rules
 
