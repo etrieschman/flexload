@@ -63,7 +63,9 @@ print(f"RTS-GMLC git ref:\t{rts.REF[:8]}")
 # B0 run over the year (cached). The data center is the paper's: firm, buying
 # all its energy at wholesale, selling no reserve (the `mover` type), with the
 # workload's (psi, chi, beta, A, kappa). The tariff is today's in every run.
-print(f"\nThe operator commits: the {CONSTRUCT} construct; week {WEEK}, size {ALPHA:.0%}, margin {RESERVE_MARGIN:.0%}")
+print(
+    f"\nThe operator commits: the {CONSTRUCT} construct; week {WEEK}, size {ALPHA:.0%}, margin {RESERVE_MARGIN:.0%}"
+)
 t0 = time.time()
 weeks = fl.windows(
     T=T, alpha=ALPHA, reserve_margin=RESERVE_MARGIN, reserve_offer=RESERVE_OFFER
@@ -101,7 +103,9 @@ print(
 # %%
 # The data center's belief, as an exogenous price-taker: the clearing at the
 # preferred profile with no reserve offered. This dispatch is also B0.
-print(f"\nThe data center's belief, exogenous: dispatch at the preferred profile (B0) under {CONSTRUCT}; the same for both workloads")
+print(
+    f"\nThe data center's belief, exogenous: dispatch at the preferred profile (B0) under {CONSTRUCT}; the same for both workloads"
+)
 t0 = time.time()
 b0 = market.clear(scenario, scenario.delta, np.zeros(T), offer)
 print(f"clearing time [s]:\t{time.time() - t0:.1f}")
@@ -146,7 +150,10 @@ print(f"\nThe bill settles: {SETTING}, at B0 and at R under the exogenous belief
 bill_b0 = fl.settle(scenario, b0, b0)
 bill_r = fl.settle(scenario, dispatch, b0)
 bills = {"layer": list(bill_b0)}
-bills["B0 [$]"], bills["R, exogenous belief [$]"] = list(bill_b0.values()), list(bill_r.values())
+bills["B0 [$]"], bills["R, exogenous belief [$]"] = (
+    list(bill_b0.values()),
+    list(bill_r.values()),
+)
 print("bill by layer:")
 print(pl.DataFrame(bills))
 
@@ -178,7 +185,9 @@ print(f"S_hat at R, consistent belief [$]:\t{S_hat_R_c:,.0f}")
 # realized welfare S, which is S_hat with the ORDC's cost replaced by shed at
 # c^shed. One row per workload and strategy: B0, and R under each belief.
 # `at` keeps each dispatch for the figure.
-print(f"\nThe imbalance realizes: {CONSTRUCT}, both workloads, B0 and R under each belief ({DRAWS} draws)")
+print(
+    f"\nThe imbalance realizes: {CONSTRUCT}, both workloads, B0 and R under each belief ({DRAWS} draws)"
+)
 t0 = time.time()
 at = {}  # (workload, strategy) -> dispatch
 rows = []
@@ -228,7 +237,9 @@ for k, label in (
 ):
     print(f"{label} [$]:\t{row[k]:,.0f}")
 print(f"S_hat at R, consistent belief [$]:\t{S_hat_R_c:,.0f}")
-print(f"lost to the tariff, B1 less R under the consistent belief [$]:\t{row['S_hat_B1'] - S_hat_R_c:,.0f}")
+print(
+    f"lost to the tariff, B1 less R under the consistent belief [$]:\t{row['S_hat_B1'] - S_hat_R_c:,.0f}"
+)
 
 # %%
 # The table: belief, bid, clearing, settlement and both benchmarks under
@@ -238,7 +249,9 @@ print(f"\nThe table: one row per workload and belief; {CONSTRUCT}")
 t0 = time.time()
 table = pl.concat(
     [
-        fl.table(types, [market], [scenario], consistent=c).with_columns(pl.lit(belief).alias("belief"))
+        fl.table(types, [market], [scenario], consistent=c).with_columns(
+            pl.lit(belief).alias("belief")
+        )
         for belief, c in (("exogenous", False), ("consistent", True))
     ],
     how="diagonal_relaxed",  # the fixed point's columns are null under the exogenous belief
@@ -285,3 +298,5 @@ ax[1, 1].legend()
 fig.tight_layout()
 fig.savefig(out / f"walkthrough_week{WEEK}.png", dpi=120)
 print(f"figure saved to:\t{out / f'walkthrough_week{WEEK}.png'}")
+
+# %%

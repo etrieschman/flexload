@@ -17,9 +17,9 @@
 #
 # | table | question | rows |
 # |---|---|---|
-# | 4 | Do the learners shed less, and what does the added reserve cost? | workload × operator × weeks |
-# | 5 | Who pays for the added reserve? | workload × operator |
-# | 6 | How much does the first week's estimate depend on the draw? | workload × learner |
+# | 5 | Do the learners shed less, and what does the added reserve cost? | workload × operator × weeks |
+# | 6 | Who pays for the added reserve? | workload × operator |
+# | 7 | How much does the first week's estimate depend on the draw? | workload × learner |
 #
 # Rows are cached in `notebooks/tables/learning.parquet`: a row already there
 # is read, not recomputed. Delete that file after the code or a prior changes.
@@ -168,7 +168,7 @@ print(f"rows: {rows.height} ({len(new)} computed, {rows.height - len(new)} read)
 GROUP = ["workload", "operator"]
 
 # %%
-# Table 4. Unserved energy and reserve cost at B0 and at R, by operator, over
+# Table 5. Unserved energy and reserve cost at B0 and at R, by operator, over
 # the year and over the four tightest weeks. Unserved energy is the mean over
 # simulated years of the weeks' shed [MWh]. Reserve cost is the pool μ ×
 # reserve bought [M$].
@@ -187,22 +187,22 @@ for span, some in {"year": WEEKS, "four tightest": TIGHT}.items():
         )
         .select(*GROUP, pl.lit(span).alias("weeks"), pl.exclude(GROUP))
     )
-print("\nTable 4: unserved energy and reserve cost, by workload and operator; ERCOT, B0 and R under the exogenous belief")
-save(pl.concat(parts).sort("workload", "operator", maintain_order=True), "table_4", digits=1)
+print("\nTable 5: unserved energy and reserve cost, by workload and operator; ERCOT, B0 and R under the exogenous belief")
+save(pl.concat(parts).sort("workload", "operator", maintain_order=True), "table_5", digits=1)
 
 # %%
-# Table 5. The reserve charge over the weeks run, at B0 and at R [M$]: what
+# Table 6. The reserve charge over the weeks run, at B0 and at R [M$]: what
 # the data center pays and what everyone else pays. The tariff splits the B0 pool
 # by consumption in every hour, so the two sum to the reserve cost at B0 when
 # the data center consumes δ.
-print("\nTable 5: the reserve charge, by workload and operator; ERCOT, B0 and R under the exogenous belief [M$]")
-table_5 = rows.group_by(GROUP, maintain_order=True).agg(
+print("\nTable 6: the reserve charge, by workload and operator; ERCOT, B0 and R under the exogenous belief [M$]")
+table_6 = rows.group_by(GROUP, maintain_order=True).agg(
     (pl.col("charge_b0").sum() / M).alias("data center, B0"),
     (pl.col("charge").sum() / M).alias("data center, R"),
     (pl.col("charge_others_b0").sum() / M).alias("others, B0"),
     (pl.col("charge_others").sum() / M).alias("others, R"),
 )
-save(table_5, "table_5", digits=1)
+save(table_6, "table_6", digits=1)
 
 # %%
 # κ̂ by week, for each learner and workload: the estimate the week's curve was
@@ -231,7 +231,7 @@ if OUT is not None:
     shutil.copy(figures / "figure_kappa_hat.png", OUT / "figure_kappa_hat.png")
 
 # %%
-# Table 6. The estimate after the first week, over SEEDS paths of z [%]: its
+# Table 7. The estimate after the first week, over SEEDS paths of z [%]: its
 # mean, its standard deviation, and its range. No dispatch: the update reads z
 # only.
 spread = []
@@ -255,5 +255,5 @@ for workload, (operator, prior) in product(WORKLOADS, OPERATORS.items()):
             "max": float(np.max(first)),
         }
     )
-print(f"\nTable 6: each learner's estimate after the first week, by workload, over {len(SEEDS)} paths of z [%]")
-save(pl.DataFrame(spread), "table_6", digits=2)
+print(f"\nTable 7: each learner's estimate after the first week, by workload, over {len(SEEDS)} paths of z [%]")
+save(pl.DataFrame(spread), "table_7", digits=2)
