@@ -43,7 +43,8 @@ pl.Config.set_tbl_width_chars(1000)
 # Settings.
 T = 168
 TIGHT = (29, 34, 35, 28)  # the four tightest weeks; 29 holds the year's tightest hour
-WEEKS = TIGHT  # the weeks run; tuple(range(52)) is the year
+WEEKS = TIGHT  # the weeks of Tables 1 and 2; tuple(range(52)) is the year
+SENSITIVITY_WEEKS = TIGHT  # the weeks of Table 3
 CONSTRUCTS = ("ercot", "pjm", "n-1")
 WORKLOADS = ("training", "inference")
 BELIEF = "exogenous"  # the data center's belief at R; the consistent one is a sensitivity
@@ -201,14 +202,14 @@ path = tables / "rows.parquet"  # parquet: each row keeps its draws as a list
 cached = pl.read_parquet(path) if path.exists() else None
 
 
-def rows(setting: str, values: dict) -> pl.DataFrame:
-    """One row per construct, workload and week of WEEKS, for the setting's
+def rows(setting: str, values: dict, weeks_run: tuple = WEEKS) -> pl.DataFrame:
+    """One row per construct, workload and week run, for the setting's
     values: read from the cache, or computed and added to it. ``values``
     holds belief, alpha, margin, chi, psi or kappa, for both workloads or
     under a workload's name."""
     global cached
     out, t0 = [], time.time()
-    for workload, c, week in product(WORKLOADS, CONSTRUCTS, WEEKS):
+    for workload, c, week in product(WORKLOADS, CONSTRUCTS, weeks_run):
         own = {k: v for k, v in values.items() if k not in WORKLOADS} | values.get(
             workload, {}
         )
@@ -350,12 +351,12 @@ print(
 save(realized(base, ["workload", "construct"]), "table_2", digits=1)
 
 # %%
-# Table 3: the base and each sensitivity, for the constructs in
-# SENSITIVITY_CONSTRUCTS; the columns of Tables 1 and 2 at R.
+# Table 3: the base and each sensitivity over SENSITIVITY_WEEKS, for the
+# constructs in SENSITIVITY_CONSTRUCTS; the columns of Tables 1 and 2 at R.
 if SENSITIVITIES:
     group = ["setting", "workload", "construct"]
     part = pl.concat(
-        [base] + [rows(name, values) for name, values in SENSITIVITIES.items()],
+        [rows(name, values, SENSITIVITY_WEEKS) for name, values in ({"base": {}} | SENSITIVITIES).items()],
         how="diagonal_relaxed",
     )  # the fixed point's columns are null under the exogenous belief
     part = part.filter(pl.col("construct").is_in(SENSITIVITY_CONSTRUCTS))
@@ -383,7 +384,7 @@ if SENSITIVITIES:
         )
     )
     print(
-        f"\nTable 3: how sensitive the answers are to each parameter and to the belief, {span}, {SENSITIVITY_CONSTRUCTS}"
+        f"\nTable 3: how sensitive the answers are to each parameter and to the belief, weeks {SENSITIVITY_WEEKS}, {SENSITIVITY_CONSTRUCTS}"
     )
     save(table_3, "table_3", digits={"flexibility [M$]": 3, "*": 1})
 
