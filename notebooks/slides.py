@@ -105,7 +105,7 @@ save_table(
         "workload",
         construct,
         "flexibility [M$]",
-        pl.col("efficiency [%]").alias("lost to the tariff [%]"),
+        "lost to the tariff [%]",
         pl.col(r"$\Delta\Phi(d)$ [% of bill at B0]").alias("data center's bill [% change]"),
         pl.col(r"$\Delta\Phi(d^\circ)$ [% of bill at B0]").alias("others' bill [% change]"),
         "rent, B0 [% of fixed cost]",
@@ -128,12 +128,12 @@ save_table(
         STRATEGY,
         "reserve held [mean, MW]",
         "reserve cost [M$]",
-        pl.col("shed in ops. [mean, MWh]").alias("mean"),
-        pl.col("shed in ops. [worst 5%, MWh]").alias("worst 5%"),
+        pl.col("unserved energy [mean, MWh]").alias("mean"),
+        pl.col("unserved energy [worst 5%, MWh]").alias("worst 5%"),
     ),
     "slide_rq3",
     digits={"mean": 1, "*": 0},
-    groups={"unserved energy [MWh]": ["mean", "worst 5%"]},
+    groups={"unserved energy [MWh/yr]": ["mean", "worst 5%"]},
 )
 
 print("\nSlide table, RQ4: training, inflexible and at its best response, by operator")
@@ -143,21 +143,21 @@ save_table(
         STRATEGY,
         "reserve held [mean, MW]",
         "reserve cost [M$]",
-        pl.col("shed in ops. [mean, MWh]").alias("mean"),
-        pl.col("shed in ops. [worst 5%, MWh]").alias("worst 5%"),
+        pl.col("unserved energy [mean, MWh]").alias("mean"),
+        pl.col("unserved energy [worst 5%, MWh]").alias("worst 5%"),
         "rent [% of fixed cost]",
     ),
     "slide_rq4",
     digits={"mean": 1, "*": 0},
-    groups={"unserved energy [MWh]": ["mean", "worst 5%"]},
+    groups={"unserved energy [MWh/yr]": ["mean", "worst 5%"]},
 )
 
 # The numbers the slides' bullets quote, to check them against: the bill changes
 # in M$, and reserve cost and unserved energy at B0 and at R.
 print("\nFor the bullets")
 print(table_1.select("workload", "construct", r"$\Delta\Phi(d)$ [M$]", r"$\Delta\Phi(d^\circ)$ [M$]"))
-print(table_2.select("workload", "construct", "strategy", "reserve cost [M$]", "shed in ops. [mean, MWh]"))
-print(table_4.drop("shed in ops. [worst 5%, MWh]"))
+print(table_2.select("workload", "construct", "strategy", "reserve cost [M$]", "unserved energy [mean, MWh]"))
+print(table_4.drop("unserved energy [worst 5%, MWh]"))
 
 # %%
 # The constructs as demand curves: the price of the next MW of reserve

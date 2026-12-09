@@ -171,7 +171,7 @@ else:
                 ),
                 "reserve held [mean, MW]": float(held),
                 "reserve cost [M$]": sum(float(b0.C_res.sum()) for b0 in b0s) / M,
-                "shed in dispatch [MWh]": sum(float(b0.s.sum()) for b0 in b0s),
+                "unserved in dispatch [MWh]": sum(float(b0.s.sum()) for b0 in b0s),
             }
         )
     table_0 = pl.DataFrame(rows_0)
@@ -293,7 +293,7 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
             dict(zip(group, keys))
             | {
                 "flexibility [M$]": value / M,
-                "efficiency [%]": 100 * lost / value
+                "lost to the tariff [%]": 100 * lost / value
                 if value > 0.0005 * M
                 else None,  # blank where the value rounds to zero
                 r"$\Delta\Phi(d)$ [M$]": own / M,
@@ -337,8 +337,8 @@ def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
                 | {
                     "strategy": strategy,
                     "reserve cost [M$]": x[f"reserve_cost{at}"].sum() / M,
-                    "shed in ops. [mean, MWh]": shed.mean(),
-                    "shed in ops. [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
+                    "unserved energy [mean, MWh]": shed.mean(),
+                    "unserved energy [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
                     "$V$ [M$]": x[f"V{at}"].sum() / M,
                     "fuel [M$]": x[f"fuel{at}"].sum() / M,
                     "offers [M$]": x[f"offers{at}"].sum() / M,
@@ -398,6 +398,7 @@ save(
 # %%
 # Table 3: the base and each sensitivity over SENSITIVITY_WEEKS, for the
 # constructs in SENSITIVITY_CONSTRUCTS; the columns of Tables 1 and 2 at R.
+# Rows are ordered by construct, workload, then setting.
 if SENSITIVITIES:
     group = ["setting", "workload", "construct"]
     part = pl.concat(
@@ -420,14 +421,21 @@ if SENSITIVITIES:
     table_3 = (
         flexibility(part, group)
         .join(realized(part, group).filter(pl.col("strategy") == "R"), on=group)
+        .sort(
+            pl.col("construct").cast(pl.Enum(SENSITIVITY_CONSTRUCTS)),
+            pl.col("workload").cast(pl.Enum(WORKLOADS)),
+            pl.col("setting").cast(pl.Enum(["base", *SENSITIVITIES])),
+        )
         .select(
-            *group,
+            "construct",
+            "workload",
+            "setting",
             "flexibility [M$]",
-            "efficiency [%]",
+            "lost to the tariff [%]",
             r"$\Delta$rent [M$]",
             "reserve cost [M$]",
-            "shed in ops. [mean, MWh]",
-            "shed in ops. [worst 5%, MWh]",
+            "unserved energy [mean, MWh]",
+            "unserved energy [worst 5%, MWh]",
             "$S$ [M$]",
         )
     )

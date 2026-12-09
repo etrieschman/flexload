@@ -12,3 +12,4 @@ notebooks/figures/
 notebooks/out/
 notebooks/tables/
 .env
+CLAUDE.local.md

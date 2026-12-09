@@ -181,6 +181,7 @@ for (operator, prior), workload in product(OPERATORS.items(), WORKLOADS):
                 f"reserve_cost{at}": out["reserve_cost"],
                 f"reserve_mean{at}": float(fl.reserve(x.r, x.sigma, x.d, x.d_firm).value.mean()),
                 f"rent{at}": fl.rent(scenario, x),
+                f"offers{at}": fl.terms(theta, market(kappa_hat, x.d_bid), scenario, x)["offers"],
                 f"shed_draws{at}": out["shed_draws"],
                 f"charge{at}": fl.settle(scenario, x, b0)["reserve"],
                 f"charge_others{at}": fl.settle(scenario, x, b0, own=False)["reserve"],
@@ -244,10 +245,11 @@ for (workload, operator), x in rows.group_by(GROUP, maintain_order=True):
                 "strategy": strategy,
                 "reserve held [mean, MW]": x[f"reserve_mean{at}"].mean(),
                 "reserve cost [M$]": x[f"reserve_cost{at}"].sum() / M,
-                "shed in ops. [mean, MWh]": shed.mean(),
-                "shed in ops. [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
+                "unserved energy [mean, MWh]": shed.mean(),
+                "unserved energy [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
                 "reserve charge [data center, M$]": x[f"charge{at}"].sum() / M,
                 "reserve charge [others, M$]": x[f"charge_others{at}"].sum() / M,
+                "offers [M$]": x[f"offers{at}"].sum() / M,
                 "rent [% of fixed cost]": 100 * (rent_b0 + (x[f"rent{at}"] - x["rent_b0"]).sum()) / fleet,
             }
         )
