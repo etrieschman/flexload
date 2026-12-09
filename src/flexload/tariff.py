@@ -2,16 +2,17 @@
 Report §3, "Tariff".
 
     energy       λᵀd                               the price on each MWh
-    reserve      Σ_t Ĉʳᵉˢ_t d_t / (d̂_t + d°_t)     the load's share of the pool, hour by hour
+    reserve      Σ_t Cʳᵉˢ_t d_t / (d̂_t + d°_t)     the load's share of the pool, hour by hour
     investment   Ĉⁱⁿᵛ d_t* / (d̂_t* + d°_t*)        its share on the peak hour t*
     credit       −μᵀσ                              the payment for the reserve it sold
 
-The pools Ĉ are ex ante: they come from the dispatch at (δ, 0). x̂ is the
-consumption the load's charge is linearized at, so that its best response is a
-QP. A load that takes the posted rate pays the average rate Ĉ/(x̂ + x°) on each
-MWh (the exogenous price-taker). A load that knows its share pays along the
-tangent of the exact charge at x̂ (the consistent price-taker). At settlement
-x̂ = x and the split is exact either way.
+The reserve pool Cʳᵉˢ is the dispatch's own, μ × the reserve bought in each
+hour. The investment pool Ĉⁱⁿᵛ is ex ante: it comes from the dispatch at (δ, 0).
+x̂ is the consumption the load's charge is linearized at, so that its best
+response is a QP. A load that takes the posted rate pays the average rate
+C/(x̂ + x°) on each MWh (the exogenous price-taker). A load that knows its
+share pays along the tangent of the exact charge at x̂ (the consistent
+price-taker). At settlement x̂ = x and the split is exact either way.
 
 Formulas are cvxpy expressions on numbers or variables alike; read ``.value``.
 """
@@ -53,16 +54,16 @@ def bill(
     d_hat: np.ndarray | None = None,
     knows_share: bool = False,
 ) -> dict:
-    """The bill under τ₀, by layer: energy at λ; the reserve pool of ``b0``
-    split in every hour; the investment pool of ``b0`` split on the hour
-    ``peak``; and the reserve payment −μᵀσ as ``credit``. ``dispatch`` is the
-    dispatch at the bid, or the load's belief inside its objective; ``b0`` is
-    the dispatch at (δ, 0). ``d_hat`` (x̂) is where the split is linearized: d
+    """The bill under τ₀, by layer: energy at λ; the reserve pool of
+    ``dispatch`` split in every hour; the investment pool of ``b0`` split on
+    the hour ``peak``; and the reserve payment −μᵀσ as ``credit``. ``dispatch``
+    is the dispatch at the bid, or the load's belief inside its objective;
+    ``b0`` is the dispatch at (δ, 0). ``d_hat`` (x̂) is where the split is linearized: d
     itself at settlement, and required when d is a variable."""
     d_hat = d if d_hat is None else d_hat
     return {
         "energy": cp.sum(cp.multiply(dispatch.lam, d)),
-        "reserve": share(b0.C_res, d, d_hat, d_other, knows_share),
+        "reserve": share(dispatch.C_res, d, d_hat, d_other, knows_share),
         "investment": share(b0.C_inv * peak, d, d_hat, d_other, knows_share),
         "credit": -cp.sum(cp.multiply(dispatch.mu, sigma)),
     }

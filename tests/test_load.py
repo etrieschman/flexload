@@ -111,11 +111,11 @@ def test_fixed_point_cycles_when_the_band_straddles_a_step(n1, small):
     assert history[-1] > 1e-3
 
 
-def test_the_split_collects_the_b0_pools(n1, small):
-    """At settlement the load and everyone else together pay the pools of the dispatch at (δ, 0)."""
+def test_the_split_collects_the_pools(n1, small):
+    """At settlement the load and everyone else together pay the reserve pool of the dispatch at the bid and the investment pool of the dispatch at (δ, 0)."""
     dispatch, b0, _, _ = respond(named_types(small.T)["mover"], n1, small)
     own, others = settle(small, dispatch, b0), settle(small, dispatch, b0, own=False)
-    assert np.isclose(own["reserve"] + others["reserve"], b0.C_res.sum())
+    assert np.isclose(own["reserve"] + others["reserve"], dispatch.C_res.sum())
     assert np.isclose(own["investment"] + others["investment"], b0.C_inv)
 
 

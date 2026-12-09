@@ -309,8 +309,8 @@ def flexibility(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
 
 
 # ΔΦ is each party's bill at R less at B0, in M$ and as a share of its bill at B0.
-# Reserve cost is the pool μ × reserve bought. Lowest reserve is the tightest
-# hour's. Shed is over DRAWS draws of trips and the data center's own
+# Reserve held is the mean over the hours of the year. Reserve cost is the pool
+# μ × reserve bought. Shed is over DRAWS draws of trips and the data center's own
 # variability: a simulated run of the weeks is one draw of each week, so shed
 # is summed over the weeks within a draw, then reported as its mean over
 # draws and the mean of the worst 5% of draws. Then the terms of welfare:
@@ -337,7 +337,6 @@ def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
                 | {
                     "strategy": strategy,
                     "reserve cost [M$]": x[f"reserve_cost{at}"].sum() / M,
-                    "reserve held [lowest, MW]": x[f"reserve_min{at}"].min(),
                     "shed in ops. [mean, MWh]": shed.mean(),
                     "shed in ops. [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
                     "$V$ [M$]": x[f"V{at}"].sum() / M,
@@ -351,6 +350,31 @@ def realized(rows: pl.DataFrame, group: list[str]) -> pl.DataFrame:
 
 
 base = rows("base", {})
+
+# Mean reserve held over the year, at B0 and at R. `fl.summary` records the
+# year's lowest hour, not the mean, so each week is cleared again here, a few
+# seconds a week; cached by workload and construct in
+# notebooks/tables/reserve_held.csv, which is not keyed by the code: delete it
+# after a change to dispatch or to the response.
+HELD = "reserve held [mean, MW]"
+path_held = tables / "reserve_held.csv"
+held = (
+    pl.read_csv(path_held)
+    if path_held.exists()
+    else pl.DataFrame(schema={"workload": pl.String, "construct": pl.String, "strategy": pl.String, HELD: pl.Float64})
+)
+for workload, c in product(WORKLOADS, CONSTRUCTS):
+    if held.filter((pl.col("workload") == workload) & (pl.col("construct") == c)).height:
+        continue
+    theta, mean = fl.named_types(T, workload)["mover"], {"B0": [], "R": []}  # one value a week
+    for week in WEEKS:
+        dispatch, b0, _, _ = fl.respond(theta, markets[c], weeks[week], BELIEF == "consistent")
+        for strategy, x in (("B0", b0), ("R", dispatch)):
+            mean[strategy].append(float(fl.reserve(x.r, x.sigma, x.d, x.d_firm).value.mean()))
+    new = [{"workload": workload, "construct": c, "strategy": k, HELD: float(np.mean(v))} for k, v in mean.items()]
+    held = pl.concat([held, pl.DataFrame(new)])
+    held.write_csv(path_held)
+    print(f"{workload}\t{c}\treserve held at B0, at R [mean, MW]:\t{np.mean(mean['B0']):,.0f}, {np.mean(mean['R']):,.0f}", flush=True)
 span = "the year" if len(WEEKS) == len(weeks) else f"weeks {WEEKS}"
 print(
     f"\nTable 1 (RQ1, RQ2): the value of flexibility, who gets it, and what rent covers of the fleet's cost, {span}, R under the {BELIEF} belief"
@@ -363,7 +387,13 @@ save(
 print(
     f"\nTable 2 (RQ3): unserved energy and reserve cost once the imbalance realizes, {span}, R under the {BELIEF} belief"
 )
-save(realized(base, ["workload", "construct"]), "table_2", digits={"fuel [M$]": 0, "*": 1})
+save(
+    realized(base, ["workload", "construct"])
+    .join(held, on=["workload", "construct", "strategy"], how="left")
+    .select("workload", "construct", "strategy", HELD, pl.exclude("workload", "construct", "strategy", HELD)),
+    "table_2",
+    digits={HELD: 0, "fuel [M$]": 0, "*": 1},
+)
 
 # %%
 # Table 3: the base and each sensitivity over SENSITIVITY_WEEKS, for the

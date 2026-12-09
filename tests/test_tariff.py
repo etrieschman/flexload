@@ -40,10 +40,11 @@ def test_the_pools_are_split_by_consumption():
     assert np.isclose(own["investment"], C_inv * d[2] / (d[2] + d_other[2]))  # all of it on the peak hour
 
 
-def test_the_pools_come_from_b0():
+def test_the_investment_pool_comes_from_b0():
     b0 = replace(dispatch, lam=2 * lam, mu=2 * mu, C_res=2 * C_res, C_inv=2 * C_inv)
     at_bid, ex_ante = values(bill(d, sigma, dispatch, d_other, dispatch, peak)), values(bill(d, sigma, dispatch, d_other, b0, peak))
-    assert np.isclose(ex_ante["reserve"], 2 * at_bid["reserve"]) and np.isclose(ex_ante["investment"], 2 * at_bid["investment"])
+    assert np.isclose(ex_ante["investment"], 2 * at_bid["investment"])
+    assert np.isclose(ex_ante["reserve"], at_bid["reserve"])  # the reserve pool is the bid's
     assert np.isclose(ex_ante["energy"], at_bid["energy"]) and np.isclose(ex_ante["credit"], at_bid["credit"])  # prices are the bid's
 
 

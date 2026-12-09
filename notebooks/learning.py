@@ -17,7 +17,7 @@
 #
 # | table | question | rows |
 # |---|---|---|
-# | 4 | Do the learners shed less, what does the added reserve cost, and who pays it? | workload × operator × strategy (B0, R) |
+# | 4 | Do the learners shed less, what does the added reserve cost, who pays it, and what does it pay generators? | workload × operator × strategy (B0, R) |
 #
 # Rows are cached in `notebooks/tables/learning.parquet`: a row already there
 # is read, not recomputed. The key carries a hash of `src/flexload` and the
@@ -87,7 +87,7 @@ OUT = (
 )
 
 
-def save(table: pl.DataFrame, name: str, digits: int = 1) -> None:
+def save(table: pl.DataFrame, name: str, digits: int | dict[str, int] = 1) -> None:
     """Print a table and write it as .csv and .tex; copy the .tex to FLEXLOAD_OUT, if set."""
     print(table)
     table.write_csv(tables / f"{name}.csv")
@@ -106,6 +106,7 @@ ercot = fl.named_ordcs(weeks[0])["ercot"]
 fixed = fl.Market(ercot)
 fixed = replace(fixed, C_inv_year=fl.C_inv(fixed, weeks))
 fit = weeks[0].error_fit
+fleet = float(np.sum(weeks[0].cost_inv * weeks[0].nameplate))  # the fleet's annual fixed cost
 
 
 def market(kappa_hat: float, d: np.ndarray) -> fl.Market:
@@ -178,6 +179,8 @@ for (operator, prior), workload in product(OPERATORS.items(), WORKLOADS):
             out = fl.outcomes(theta, market(kappa_hat, x.d_bid), scenario, x, DRAWS)
             row |= {
                 f"reserve_cost{at}": out["reserve_cost"],
+                f"reserve_mean{at}": float(fl.reserve(x.r, x.sigma, x.d, x.d_firm).value.mean()),
+                f"rent{at}": fl.rent(scenario, x),
                 f"shed_draws{at}": out["shed_draws"],
                 f"charge{at}": fl.settle(scenario, x, b0)["reserve"],
                 f"charge_others{at}": fl.settle(scenario, x, b0, own=False)["reserve"],
@@ -215,10 +218,13 @@ GROUP = ["workload", "operator"]
 # Table 4. By workload and operator over the weeks run, the data center at B0
 # and at R. Reserve cost is the pool μ × reserve
 # bought. The reserve charge is what the data center pays of it and what
-# everyone else pays: the tariff splits the B0 pool by consumption in every
-# hour, so at B0 the two sum to the reserve cost. Shed is over DRAWS draws of
+# everyone else pays: the tariff splits the pool by consumption in every
+# hour, so the two sum to the reserve cost. Shed is over DRAWS draws of
 # trips and the data center's own variability, each draw summed over the weeks,
-# as its mean over draws and the mean of the worst 5%.
+# as its mean over draws and the mean of the worst 5%. Reserve held is the mean
+# over the hours of the year. Rent is a share of the fleet's fixed cost over
+# the year, as in results.py's Table 1: the year's rent at B0, plus R less B0.
+# The columns are in the order of results.py's Table 2.
 STRATEGIES = {
     "B0": "_b0",
     "R": "",
@@ -230,22 +236,25 @@ for (workload, operator), x in rows.group_by(GROUP, maintain_order=True):
         shed = np.array(x[f"shed_draws{at}"].to_list()).sum(
             axis=0
         )  # (DRAWS,): each draw summed over the weeks
+        rent_b0 = x["rent_b0"].sum() * fl.HOURS_PER_YEAR / sum(weeks[w].T for w in WEEKS)  # the year's rent at B0
         out.append(
             {
                 "workload": workload,
                 "operator": operator,
                 "strategy": strategy,
+                "reserve held [mean, MW]": x[f"reserve_mean{at}"].mean(),
                 "reserve cost [M$]": x[f"reserve_cost{at}"].sum() / M,
-                "reserve charge [data center, M$]": x[f"charge{at}"].sum() / M,
-                "reserve charge [others, M$]": x[f"charge_others{at}"].sum() / M,
                 "shed in ops. [mean, MWh]": shed.mean(),
                 "shed in ops. [worst 5%, MWh]": np.sort(shed)[-tail:].mean(),
+                "reserve charge [data center, M$]": x[f"charge{at}"].sum() / M,
+                "reserve charge [others, M$]": x[f"charge_others{at}"].sum() / M,
+                "rent [% of fixed cost]": 100 * (rent_b0 + (x[f"rent{at}"] - x["rent_b0"]).sum()) / fleet,
             }
         )
 print(
     f"\nTable 4: reserve cost, the reserve charge and shed, by workload and operator, {span}; ERCOT, B0 and R under the exogenous belief"
 )
-save(pl.DataFrame(out), "table_4", digits=1)
+save(pl.DataFrame(out), "table_4", digits={"reserve held [mean, MW]": 0, "*": 1})
 
 # %%
 # κ̂ by week, for each learner and workload: the estimate the week's curve was

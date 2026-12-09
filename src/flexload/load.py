@@ -158,8 +158,8 @@ class Belief:
 
 def payoff(theta: LoadType, scenario: Scenario, belief: Belief, b0: Dispatch, d, sigma):
     """V(d, σ) − B(d, σ) under the belief, on the consumption and cleared
-    reserve the load expects. The ex-ante pools Ĉᵏ come from ``b0``, the
-    dispatch at (δ, 0). The charge is linearized at x̂, the bid the belief
+    reserve the load expects. The reserve pool is the believed dispatch's; the
+    ex-ante investment pool comes from ``b0``, the dispatch at (δ, 0). The charge is linearized at x̂, the bid the belief
     answered; the consistent price-taker knows its share there."""
     charges = bill(
         d,
